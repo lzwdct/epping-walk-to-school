@@ -114,29 +114,32 @@ class EppingWalkGame {
   }
 
   private bindEvents(): void {
-    this.requireEl('start-game-btn').addEventListener('click', () => {
+    this.requireEl('start-game-btn').addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.startOverlay.classList.add('hidden');
       this.hudRoot.classList.remove('hidden');
       this.phase = 'walking';
-      this.showToast("Walk down the front path to check in with Dad on the verandah!", 4.5);
+      void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
     });
 
-    this.requireEl('lesson-restart-btn').addEventListener('click', () => {
+    this.requireEl('lesson-restart-btn').addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.lessonModal.classList.add('hidden');
       this.setupFreshRun();
       this.phase = 'walking';
-      this.showToast('Back at Home! Let’s practise walking safely to Epping Public School.', 4.0);
+      void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
     });
 
-    this.requireEl('victory-replay-btn').addEventListener('click', () => {
+    this.requireEl('victory-replay-btn').addEventListener('click', (e) => {
+      (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.victoryModal.classList.add('hidden');
       this.world.clearConfetti();
       this.setupFreshRun();
       this.phase = 'walking';
-      this.showToast('New Epping Safety Walk! 6 fresh random safety quests await!', 4.2);
+      void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
     });
 
     this.muteHudBtn.addEventListener('click', () => {
@@ -154,19 +157,29 @@ class EppingWalkGame {
       this.world.adjustZoom(0.12);
     });
 
+    const moveCodes = new Set([
+      'KeyW',
+      'KeyA',
+      'KeyS',
+      'KeyD',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight'
+    ]);
+
     window.addEventListener('keydown', (e) => {
-      const k = e.key.toLowerCase();
-      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+      if (moveCodes.has(e.code)) {
         if (this.phase === 'walking') {
           e.preventDefault();
-          this.pressedKeys.add(k);
+          this.pressedKeys.add(e.code);
           this.clickTarget = null;
         }
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      this.pressedKeys.delete(e.key.toLowerCase());
+      this.pressedKeys.delete(e.code);
     });
 
     window.addEventListener('blur', () => {
@@ -304,10 +317,10 @@ class EppingWalkGame {
     }
     this.camRight.crossVectors(this.camForward, this.worldUp).normalize();
 
-    const up = this.pressedKeys.has('w') || this.pressedKeys.has('arrowup');
-    const down = this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown');
-    const left = this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft');
-    const right = this.pressedKeys.has('d') || this.pressedKeys.has('arrowright');
+    const up = this.pressedKeys.has('KeyW') || this.pressedKeys.has('ArrowUp');
+    const down = this.pressedKeys.has('KeyS') || this.pressedKeys.has('ArrowDown');
+    const left = this.pressedKeys.has('KeyA') || this.pressedKeys.has('ArrowLeft');
+    const right = this.pressedKeys.has('KeyD') || this.pressedKeys.has('ArrowRight');
 
     if (up) {
       moveX += this.camForward.x;

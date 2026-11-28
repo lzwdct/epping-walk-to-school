@@ -171,7 +171,7 @@ export const CROSSINGS: CrossingDef[] = [
  *  - Westbound  (-X): left side is SOUTH (larger Z)
  */
 export const TRAFFIC_LANES: TrafficLaneDef[] = [
-  // 1. Oxford St Unmarked Side-Street (NO yielding — player MUST Stop, Look, Listen, Think!)
+  // 1. Oxford St Unmarked Side-Street (kid-friendly slow pace, 1 car per lane, NO auto-yield!)
   {
     id: 'oxford-side-nb',
     roadId: 'oxford-sidestreet',
@@ -180,8 +180,8 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 22.0,
     startCoord: 94,
     endCoord: 36,
-    speed: 9.2,
-    vehicleCount: 2
+    speed: 4.4,
+    vehicleCount: 1
   },
   {
     id: 'oxford-side-sb',
@@ -191,10 +191,10 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 26.0,
     startCoord: 36,
     endCoord: 94,
-    speed: 8.6,
-    vehicleCount: 2
+    speed: 4.0,
+    vehicleCount: 1
   },
-  // 2. Oxford St background visual traffic (North of player's footpath, adds Sydney life!)
+  // 2. Oxford St background visual traffic (North of player's footpath)
   {
     id: 'oxford-main-wb',
     roadId: 'oxford-st',
@@ -203,8 +203,8 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 57.5,
     startCoord: 74,
     endCoord: -6,
-    speed: 10.5,
-    vehicleCount: 2,
+    speed: 5.4,
+    vehicleCount: 1,
     allowBus: true
   },
   {
@@ -215,10 +215,10 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 53.5,
     startCoord: -6,
     endCoord: 74,
-    speed: 11.0,
-    vehicleCount: 2
+    speed: 5.6,
+    vehicleCount: 1
   },
-  // 3. Pembroke St Zebra Crossing road (cars smoothly decelerate, light brake lights & STOP for player!)
+  // 3. Pembroke St Zebra Crossing road (gentle pace, cars brake & STOP for player!)
   {
     id: 'pembroke-eb',
     roadId: 'pembroke-cross-rd',
@@ -227,8 +227,8 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 18.0,
     startCoord: -20,
     endCoord: 44,
-    speed: 8.8,
-    vehicleCount: 2,
+    speed: 4.5,
+    vehicleCount: 1,
     yieldCrossingId: 'pembroke-zebra',
     stopLineCoord: -4.8,
     allowBus: true
@@ -241,12 +241,12 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 22.0,
     startCoord: 44,
     endCoord: -20,
-    speed: 8.4,
-    vehicleCount: 2,
+    speed: 4.2,
+    vehicleCount: 1,
     yieldCrossingId: 'pembroke-zebra',
     stopLineCoord: 4.8
   },
-  // 4. Norfolk Rd 40 km/h NSW School Zone (slower 40 km/h speed, yields to Supervised School Zebra Crossing!)
+  // 4. Norfolk Rd 40 km/h NSW School Zone (extra gentle school zone crawl, yields at crossing!)
   {
     id: 'norfolk-nb',
     roadId: 'norfolk-rd',
@@ -255,8 +255,8 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 41.5,
     startCoord: -82,
     endCoord: -164,
-    speed: 6.4,
-    vehicleCount: 2,
+    speed: 3.4,
+    vehicleCount: 1,
     yieldCrossingId: 'norfolk-zebra',
     stopLineCoord: -130.5
   },
@@ -268,8 +268,8 @@ export const TRAFFIC_LANES: TrafficLaneDef[] = [
     fixedCoord: 46.5,
     startCoord: -164,
     endCoord: -82,
-    speed: 6.2,
-    vehicleCount: 2,
+    speed: 3.2,
+    vehicleCount: 1,
     yieldCrossingId: 'norfolk-zebra',
     stopLineCoord: -141.5
   }

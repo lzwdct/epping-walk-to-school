@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 
 export const ALL_GLB_MODEL_KEYS = [
   // Houses (8)
@@ -69,7 +70,46 @@ type DisposableRoomEnvironment = RoomEnvironment & {
   dispose?: () => void;
 };
 
-const MODEL_CACHE_BUSTER = 'v5-glb';
+const MODEL_CACHE_BUSTER = 'v6-textured-glb';
+
+const MODEL_KIT_FOLDER: Record<GlbModelKey, string> = {
+  'house-a': 'suburban',
+  'house-b': 'suburban',
+  'house-c': 'suburban',
+  'house-d': 'suburban',
+  'house-f': 'suburban',
+  'house-h': 'suburban',
+  'house-m': 'suburban',
+  'house-q': 'suburban',
+  fence: 'suburban',
+  'tree-suburban-large': 'suburban',
+  'shop-a': 'commercial',
+  'shop-c': 'commercial',
+  'shop-f': 'commercial',
+  'tower-a': 'commercial',
+  'tower-c': 'commercial',
+  'tower-e': 'commercial',
+  'car-sedan': 'car',
+  'car-sports': 'car',
+  'car-suv': 'car',
+  'car-suv-lux': 'car',
+  'car-van': 'car',
+  'car-taxi': 'car',
+  'car-bus': 'car',
+  'car-ute': 'car',
+  'char-kid': 'characters',
+  'char-dad': 'characters',
+  'char-teacher': 'characters',
+  'tree-gum': 'nature',
+  'tree-oak': 'nature',
+  bush: 'nature',
+  'flower-purple': 'nature',
+  'flower-yellow': 'nature',
+  'rock-a': 'nature',
+  'bridge-wood': 'nature',
+  'train-front': 'train',
+  'train-car': 'train',
+};
 const NON_PAINT_MATERIAL_PATTERN = /glass|window|windshield|tire|tyre|wheel|rubber|light|lamp|chrome|metal|dark|trim|grille|grill|bumper/i;
 
 /**
@@ -154,7 +194,12 @@ function styleSingleMaterial(
   const mat = needsClone ? source.clone() : source;
 
   if (mat instanceof THREE.MeshStandardMaterial) {
-    mat.envMapIntensity = 0.75;
+    mat.envMapIntensity = 0.78;
+    if (mat.map) {
+      mat.map.anisotropy = 16;
+      mat.map.colorSpace = THREE.SRGBColorSpace;
+      mat.map.needsUpdate = true;
+    }
   }
 
   if (hasMaterialColor(mat)) {
@@ -222,7 +267,8 @@ export class GlbModelLibrary {
       return existing;
     }
 
-    const url = `/assets/models/${key}.glb?v=${MODEL_CACHE_BUSTER}`;
+    const folder = MODEL_KIT_FOLDER[key];
+    const url = `/assets/models/${folder}/${key}.glb?v=${MODEL_CACHE_BUSTER}`;
     const task = this.loader
       .loadAsync(url)
       .then((gltf) => {
@@ -250,11 +296,20 @@ export class GlbModelLibrary {
     const wrapper = new THREE.Group();
     wrapper.name = `glb-${key}`;
 
-    const model = template.clone(true);
+    // Use SkeletonUtils.clone so rigged SkinnedMesh characters (char-kid, char-dad, char-teacher)
+    // keep intact skeleton bindings and NEVER collapse into a dot!
+    const model = cloneSkeleton(template);
     if (opts?.rotY !== undefined) {
       model.rotation.y = opts.rotY;
     }
     wrapper.add(model);
+
+    // Ensure SkinnedMesh never gets erroneously frustum-culled
+    model.traverse((node) => {
+      if (node instanceof THREE.SkinnedMesh) {
+        node.frustumCulled = false;
+      }
+    });
 
     const castShadow = opts?.castShadow ?? true;
     const receiveShadow = opts?.receiveShadow ?? true;
@@ -446,7 +501,8 @@ export class GlbModelLibrary {
     const hat = new THREE.Group();
     hat.name = 'epping-broad-brim-hat';
     hat.userData.keepWithGlb = true;
-    hat.position.set(0, 1.14, 0);
+    hat.position.set(0, 1.72, 0);
+    hat.scale.setScalar(1.45);
 
     const navyMat = new THREE.MeshStandardMaterial({
       color: 0x162d59,

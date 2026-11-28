@@ -400,72 +400,7 @@ function addDashedLineZ(
   }
 }
 
-// ─── Federation Side Carports & Reversing Ute ────────────────────────────────
-
-function addSideCarport(
-  parent: THREE.Object3D,
-  cx: number,
-  cz: number,
-  facingNorth: boolean
-): void {
-  const group = new THREE.Group();
-  group.position.set(cx, 0, cz);
-  if (!facingNorth) {
-    group.rotation.y = Math.PI;
-  }
-
-  const brickMat = new THREE.MeshStandardMaterial({ color: 0xa4523a, roughness: 0.85 });
-  const timberMat = new THREE.MeshStandardMaterial({ color: 0xf4ecd8, roughness: 0.72 });
-  const roofMat = new THREE.MeshStandardMaterial({ color: 0xb65537, roughness: 0.78 });
-  const doorMat = new THREE.MeshStandardMaterial({ color: 0xd6d2c7, roughness: 0.65 });
-
-  // Rear brick garage enclosure wall + roller door backdrop
-  const backWall = new THREE.Mesh(new THREE.BoxGeometry(3.8, 2.7, 0.35), brickMat);
-  backWall.position.set(0, 1.35, 2.2);
-  backWall.castShadow = true;
-  backWall.receiveShadow = true;
-  group.add(backWall);
-
-  // Subtle ribbed garage roller door recess
-  const rollerDoor = new THREE.Mesh(new THREE.BoxGeometry(3.1, 2.2, 0.12), doorMat);
-  rollerDoor.position.set(0, 1.15, 1.98);
-  group.add(rollerDoor);
-
-  // 4 Federation brick/timber carport posts
-  const postPositions: [number, number][] = [
-    [-1.78, -2.0],
-    [1.78, -2.0],
-    [-1.78, 2.0],
-    [1.78, 2.0],
-  ];
-  for (const [px, pz] of postPositions) {
-    const base = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.9, 0.32), brickMat);
-    base.position.set(px, 0.45, pz);
-    base.castShadow = true;
-    group.add(base);
-
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.85, 0.16), timberMat);
-    post.position.set(px, 1.8, pz);
-    post.castShadow = true;
-    group.add(post);
-  }
-
-  // Cream fascia beam frame
-  const fascia = new THREE.Mesh(new THREE.BoxGeometry(4.15, 0.24, 4.7), timberMat);
-  fascia.position.set(0, 2.74, 0.1);
-  fascia.castShadow = true;
-  group.add(fascia);
-
-  // Terracotta pitched Federation roof
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(3.35, 1.15, 4), roofMat);
-  roof.rotation.y = Math.PI / 4;
-  roof.scale.set(1.0, 1.0, 1.14);
-  roof.position.set(0, 3.42, 0.1);
-  roof.castShadow = true;
-  group.add(roof);
-
-  parent.add(group);
-}
+// ─── Reversing Ute ───────────────────────────────────────────────────────────
 
 function buildReversingUte(
   x: number,
@@ -959,8 +894,6 @@ export function buildPerfectStreetsAndDriveways(scene: THREE.Scene): StreetGeome
       Y_GUTTER + 0.002,
       rampConcreteMat
     );
-    // Federation side carport aligned cleanly next to the house
-    addSideCarport(streetRoot, drv.cx, 77.2, true);
   }
 
   // North-side Oxford St houses (62, 43.5) and (45, 43.5): side driveways at x = 55.5 and x = 38.5
@@ -992,8 +925,6 @@ export function buildPerfectStreetsAndDriveways(scene: THREE.Scene): StreetGeome
       Y_GUTTER + 0.002,
       rampConcreteMat
     );
-    // Matching side carport on North side
-    addSideCarport(streetRoot, drv.cx, 41.8, false);
   }
 
   // 13. Animated Red Reversing Ute parked on Neighbour #1's driveway (x = 58.6, z = 67.5)

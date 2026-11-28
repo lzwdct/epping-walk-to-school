@@ -107,6 +107,12 @@ export class EppingWorld {
   private scenery: EppingSceneryController | null = null;
   private readonly glbLib = new GlbModelLibrary();
   private houseCounter = 0;
+  private glbKidBones: {
+    leftLeg?: THREE.Object3D;
+    rightLeg?: THREE.Object3D;
+    leftArm?: THREE.Object3D;
+    rightArm?: THREE.Object3D;
+  } = {};
   private readonly flagMeshes: THREE.Mesh[] = [];
   private readonly routeChevrons: { mesh: THREE.Mesh; phase: number }[] = [];
   private readonly questBeacons: QuestBeacon[] = [];
@@ -233,8 +239,29 @@ export class EppingWorld {
     this.scene.add(this.clickMarker);
 
     this.snapCameraTo(HOME_SPAWN);
+    this.upgradeSceneTextureSharpness();
     window.addEventListener('resize', this.handleResize);
     void this.hydrateGlbModels();
+  }
+
+  private upgradeSceneTextureSharpness(): void {
+    const maxAniso = Math.min(16, this.renderer.capabilities.getMaxAnisotropy());
+    this.scene.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh)) return;
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (m instanceof THREE.MeshStandardMaterial || m instanceof THREE.MeshBasicMaterial) {
+          if (m.map) {
+            m.map.anisotropy = maxAniso;
+            m.map.needsUpdate = true;
+          }
+          if (m instanceof THREE.MeshStandardMaterial && m.bumpMap) {
+            m.bumpMap.anisotropy = maxAniso;
+            m.bumpMap.needsUpdate = true;
+          }
+        }
+      }
+    });
   }
 
   private async hydrateGlbModels(): Promise<void> {
@@ -268,6 +295,12 @@ export class EppingWorld {
       if (spec.addSchoolHat) {
         const hat = this.glbLib.buildBroadBrimHat();
         grp.add(hat);
+        this.glbKidBones = {
+          leftLeg: grp.getObjectByName('leg-left') ?? undefined,
+          rightLeg: grp.getObjectByName('leg-right') ?? undefined,
+          leftArm: grp.getObjectByName('arm-left') ?? undefined,
+          rightArm: grp.getObjectByName('arm-right') ?? undefined
+        };
       }
     }
 
@@ -459,6 +492,10 @@ export class EppingWorld {
       this.rightLeg.rotation.x = -swing;
       this.leftArm.rotation.x = -swing * 0.75;
       this.rightArm.rotation.x = swing * 0.75;
+      if (this.glbKidBones.leftLeg) this.glbKidBones.leftLeg.rotation.x = swing * 0.85;
+      if (this.glbKidBones.rightLeg) this.glbKidBones.rightLeg.rotation.x = -swing * 0.85;
+      if (this.glbKidBones.leftArm) this.glbKidBones.leftArm.rotation.x = -swing * 0.65;
+      if (this.glbKidBones.rightArm) this.glbKidBones.rightArm.rotation.x = swing * 0.65;
       this.backpack.position.y = 1.24 + Math.abs(Math.sin(this.walkCycle)) * 0.05;
       this.playerGroup.position.y = Math.abs(Math.sin(this.walkCycle)) * 0.07;
 
@@ -472,6 +509,10 @@ export class EppingWorld {
       this.rightLeg.rotation.x *= 0.82;
       this.leftArm.rotation.x *= 0.82;
       this.rightArm.rotation.x *= 0.82;
+      if (this.glbKidBones.leftLeg) this.glbKidBones.leftLeg.rotation.x *= 0.82;
+      if (this.glbKidBones.rightLeg) this.glbKidBones.rightLeg.rotation.x *= 0.82;
+      if (this.glbKidBones.leftArm) this.glbKidBones.leftArm.rotation.x *= 0.82;
+      if (this.glbKidBones.rightArm) this.glbKidBones.rightArm.rotation.x *= 0.82;
       this.backpack.position.y = 1.24;
       this.playerGroup.position.y = 0;
     }
@@ -1118,7 +1159,7 @@ export class EppingWorld {
     const houseKeys: GlbModelKey[] = ['house-d', 'house-b', 'house-f', 'house-c', 'house-m'];
     grp.userData.glbSwap = {
       key: isHome ? 'house-d' : houseKeys[this.houseCounter % houseKeys.length],
-      opts: { targetHeight: 7.8, rotY: Math.PI }
+      opts: { targetHeight: 7.4, rotY: 0 }
     };
     this.houseCounter += 1;
 
@@ -1129,15 +1170,15 @@ export class EppingWorld {
     // 1. Player's Home at South-East (68, 76.2) facing North toward Oxford St
     this.buildFederationHouse(68, 76.2, 0, true);
 
-    // Home garden gum tree & blooming Jacaranda
-    this.addJacarandaTree(60.5, 70.5, 1.05);
-    this.addEucalyptusTree(76.2, 71.0, 1.15);
+    // Home garden gum tree & blooming Jacaranda (strictly clear of side driveway at x=74.6!)
+    this.addJacarandaTree(60.8, 70.8, 0.95);
+    this.addEucalyptusTree(80.2, 71.5, 1.0);
 
-    // 3D Dad waving warmly on the verandah!
+    // 3D Dad waving warmly right beside the front garden path!
     const dad = this.buildFriendlyAdult('#0f766e', '#1e293b', '#fed7aa', false);
-    dad.group.position.set(66.2, 0.1, 70.2);
-    dad.group.rotation.y = Math.PI; // Facing North toward player & street
-    dad.group.userData.glbSwap = { key: 'char-dad', opts: { targetHeight: 2.05 } };
+    dad.group.position.set(65.4, 0.08, 67.2);
+    dad.group.rotation.y = Math.PI * 0.65; // Facing toward the player on the front path
+    dad.group.userData.glbSwap = { key: 'char-dad', opts: { targetHeight: 2.0 } };
     this.scene.add(dad.group);
 
     // Neighbouring Oxford St Federation houses (South & North sides)
@@ -1913,7 +1954,7 @@ export class EppingWorld {
 
     grp.userData.glbSwap = {
       key: 'tree-gum',
-      opts: { targetHeight: 9.2 }
+      opts: { targetHeight: 8.4, foliageTint: '#4c7c42' }
     };
     this.scene.add(grp);
     return grp;

@@ -104,6 +104,12 @@ class EppingWalkGame {
     this.cutscene.preloadAll();
     this.setupFreshRun();
 
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('inspect') === '1') {
+      this.startOverlay.classList.add('hidden');
+      this.hudRoot.classList.remove('hidden');
+      this.phase = 'walking';
+    }
+
     requestAnimationFrame(this.loop);
   }
 

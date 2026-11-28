@@ -219,7 +219,12 @@ export class CutscenePlayer {
       settled = true;
       window.clearTimeout(loadTimeout);
       this.progressFill.style.width = '100%';
-      this.finishCurrent();
+      // Smooth 400ms final-frame hold so audio tail never clips abruptly before modal appears
+      window.setTimeout(() => {
+        if (this.isPlaying) {
+          this.finishCurrent();
+        }
+      }, 400);
     };
 
     const tickProgress = (): void => {

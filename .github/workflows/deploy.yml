@@ -1,0 +1,117 @@
+name: Deploy Epping Safe Walk to Firebase Hosting
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: firebase-hosting-wdct-epping-safe-walk
+  cancel-in-progress: false
+
+jobs:
+  build_and_deploy:
+    name: Build & Deploy (wdct-epping-safe-walk)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Security & Large-File Guardrail (>= 10MB & Secrets)
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "Checking for files >= 10MB (10,485,760 bytes)..."
+          OVERSIZED="$(find . \
+            -not -path './.git/*' \
+            -not -path '*/node_modules/*' \
+            -not -path '*/dist/*' \
+            -type f -size +10485759c)"
+
+          if [[ -n "${OVERSIZED}" ]]; then
+            echo "::error::Blocked deploy — found file(s) >= 10MB:"
+            echo "${OVERSIZED}"
+            exit 1
+          fi
+
+          echo "Checking for accidentally committed private keys or credential files..."
+          FORBIDDEN_FILES="$(find . \
+            -not -path './.git/*' \
+            -not -path '*/node_modules/*' \
+            -type f \( \
+              -name '*.pem' -o \
+              -name '*.p12' -o \
+              -name '*.key' -o \
+              -name '.env' -o \
+              -name '.env.*' -o \
+              -name '*service-account*.json' -o \
+              -name '*credentials*.json' \
+            \) \
+            -not -name '.env.example')"
+
+          if [[ -n "${FORBIDDEN_FILES}" ]]; then
+            echo "::error::Blocked deploy — forbidden secret/credential file(s) detected:"
+            echo "${FORBIDDEN_FILES}"
+            exit 1
+          fi
+
+          if git grep -I -E '-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----' -- ':!.github/workflows/deploy.yml' >/dev/null 2>&1; then
+            echo "::error::Blocked deploy — private key material detected in tracked files."
+            exit 1
+          fi
+
+          echo "Guardrail checks passed."
+
+      - name: Validate GCP WIF repository variables
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${{ vars.WIF_PROVIDER }}" || -z "${{ vars.DEPLOY_SA_EMAIL }}" ]]; then
+            echo "::error::Missing required GitHub repository variables: WIF_PROVIDER and/or DEPLOY_SA_EMAIL."
+            exit 1
+          fi
+
+      - name: Authenticate to Google Cloud via Workload Identity Federation (Keyless OIDC)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ vars.WIF_PROVIDER }}
+          service_account: ${{ vars.DEPLOY_SA_EMAIL }}
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: client/package-lock.json
+
+      - name: Install, Typecheck & Build Client
+        working-directory: client
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+      - name: Deploy to Firebase Hosting (wdct-epping-safe-walk)
+        env:
+          FIREBASE_PROJECT_ID: wdct-game-studio-syd
+          FIREBASE_HOSTING_SITE: wdct-epping-safe-walk
+        run: |
+          set -euo pipefail
+          if grep -q "\"site\": \"${FIREBASE_HOSTING_SITE}\"" firebase.json 2>/dev/null; then
+            npx --yes firebase-tools@latest deploy \
+              --only "hosting:${FIREBASE_HOSTING_SITE}" \
+              --project "${FIREBASE_PROJECT_ID}" \
+              --non-interactive
+          else
+            npx --yes firebase-tools@latest deploy \
+              --only hosting \
+              --project "${FIREBASE_PROJECT_ID}" \
+              --non-interactive
+          fi

@@ -29,6 +29,7 @@ export class CutscenePlayer {
   private readonly audioHintEl: HTMLElement;
 
   private readonly preloadedVideos = new Map<string, HTMLVideoElement>();
+  private readonly customVideoUrls = new Map<string, string>();
   private muted = false;
   private activeCleanup: (() => void) | null = null;
   private activeResolve: (() => void) | null = null;
@@ -150,8 +151,13 @@ export class CutscenePlayer {
     });
   }
 
+  public setCustomVideoUrl(scenarioId: string, objectUrl: string): void {
+    this.customVideoUrls.set(scenarioId, objectUrl);
+  }
+
   private tryPlayMp4(scenario: ScenarioDef): void {
-    const srcUrl = `/assets/cutscenes/${scenario.videoFile}`;
+    const srcUrl =
+      this.customVideoUrls.get(scenario.id) ?? `/assets/cutscenes/${scenario.videoFile}`;
     let settled = false;
     let rafId = 0;
 

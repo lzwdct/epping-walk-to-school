@@ -3,17 +3,15 @@ import {
   CROSSINGS,
   HOME_FACING,
   HOME_SPAWN,
-  ROAD_SEGMENTS,
   ROUTE_WAYPOINTS,
   SCHOOL_GATE_POS,
   TRAFFIC_LANES
 } from './mapData';
+import { buildPerfectStreetsAndDriveways } from './streetGeometry';
 import {
-  createAsphaltTextures,
   createBrickTextures,
   createEucalyptusBarkTexture,
   createFlagTexture,
-  createFootpathTextures,
   createGrassTexture,
   createNswSchoolZone40Texture,
   createRoadLookTextTexture,
@@ -97,6 +95,7 @@ export class EppingWorld {
   private readonly wigWagLeft: THREE.MeshStandardMaterial[] = [];
   private readonly wigWagRight: THREE.MeshStandardMaterial[] = [];
   private readonly reverseLightMats: THREE.MeshStandardMaterial[] = [];
+  private reversingCarGroup: THREE.Group | null = null;
   private readonly flagMeshes: THREE.Mesh[] = [];
   private readonly routeChevrons: { mesh: THREE.Mesh; phase: number }[] = [];
   private readonly questBeacons: QuestBeacon[] = [];
@@ -450,6 +449,9 @@ export class EppingWorld {
     for (const m of this.reverseLightMats) {
       m.emissiveIntensity = Math.sin(this.elapsedSec * 10) > 0 ? 1.6 : 0.55;
     }
+    if (this.reversingCarGroup) {
+      this.reversingCarGroup.position.z = 67.5 - Math.sin(this.elapsedSec * 1.45) * 0.42;
+    }
 
     // 8. Pulse golden route guide chevrons sequentially
     for (const ch of this.routeChevrons) {
@@ -761,112 +763,15 @@ export class EppingWorld {
   }
 
   private buildTerrainAndStreets(): void {
-    // Lush Sydney suburban grass ground plane
-    const grassTex = createGrassTexture(44, 54, 'suburb');
-    const ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(340, 380),
-      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.96 })
-    );
-    ground.rotation.x = -Math.PI / 2;
-    ground.position.set(30, -0.02, -40);
-    ground.receiveShadow = true;
-    this.scene.add(ground);
-
-    // Asphalt roadways with procedural PBR maps & lane markings
-    for (const seg of ROAD_SEGMENTS) {
-      const isNS = seg.orientation === 'NS';
-      const w = isNS ? seg.width : seg.length;
-      const d = isNS ? seg.length : seg.width;
-      const tex = createAsphaltTextures(1, Math.max(2, Math.round(seg.length / 8)), seg.hasLaneLines);
-      const roadMat = new THREE.MeshStandardMaterial({
-        map: tex.map,
-        bumpMap: tex.bumpMap,
-        bumpScale: 0.04,
-        roughness: 0.88
-      });
-      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(seg.width, seg.length), roadMat);
-      mesh.rotation.x = -Math.PI / 2;
-      if (!isNS) {
-        mesh.rotation.z = Math.PI / 2;
-      }
-      mesh.position.set(seg.x, 0.02, seg.z);
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-
-      // Subtle concrete kerb borders
-      const kerbMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 });
-      if (isNS) {
-        const kL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, d), kerbMat);
-        kL.position.set(seg.x - w / 2 - 0.14, 0.05, seg.z);
-        kL.receiveShadow = true;
-        this.scene.add(kL);
-        const kR = kL.clone();
-        kR.position.x = seg.x + w / 2 + 0.14;
-        this.scene.add(kR);
-      } else {
-        const kN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, 0.28), kerbMat);
-        kN.position.set(seg.x, 0.05, seg.z - d / 2 - 0.14);
-        kN.receiveShadow = true;
-        this.scene.add(kN);
-        const kS = kN.clone();
-        kS.position.z = seg.z + d / 2 + 0.14;
-        this.scene.add(kS);
-      }
-    }
-
-    // Concrete paved footpaths (matching WALK_CORRIDORS with crisp slabs)
-    const addFootpath = (x: number, z: number, w: number, d: number): void => {
-      const fpTex = createFootpathTextures(Math.max(1, w / 4), Math.max(1, d / 4));
-      const mesh = new THREE.Mesh(
-        new THREE.BoxGeometry(w, 0.09, d),
-        new THREE.MeshStandardMaterial({
-          map: fpTex.map,
-          bumpMap: fpTex.bumpMap,
-          bumpScale: 0.03,
-          roughness: 0.86
-        })
-      );
-      mesh.position.set(x, 0.035, z);
-      mesh.receiveShadow = true;
-      this.scene.add(mesh);
-    };
-
-    // Home garden path
-    addFootpath(68, 66.5, 3.6, 8.6);
-    // Leg 1: Oxford St south footpath (broken cleanly across unmarked side-street x=20..28)
-    addFootpath(49.2, 62, 42.4, 4.0);
-    addFootpath(8.8, 62, 22.4, 4.0);
-    // Leg 2a: Pembroke St northbound footpath (broken cleanly across zebra road z=15.8..24.2)
-    addFootpath(0, 44.1, 4.2, 39.8);
-    addFootpath(0, -4.3, 4.2, 40.2);
-    // Leg 2b: Pembroke St eastbound Jacaranda footpath
-    addFootpath(26, -22, 56.4, 4.2);
-    // Leg 3 & 4a: Epping Oval & Norfolk Rd east footpath
-    addFootpath(52, -83, 4.4, 126);
-    // Leg 4c: Epping Public School west footpath & gate courtyard
-    addFootpath(34.5, -136, 9.2, 16);
+    const built = buildPerfectStreetsAndDriveways(this.scene);
+    this.reverseLightMats.push(...built.reverseLightMats);
+    this.reversingCarGroup = built.reversingCarGroup;
   }
 
   private buildCrossings(): void {
-    const stripeMat = new THREE.MeshStandardMaterial({
-      color: '#f8fafc',
-      roughness: 0.65
-    });
-
-    // 1. Pembroke St Zebra Crossing (z = 20, road runs EW, pedestrian walks NS)
-    for (let i = -3; i <= 3; i += 1) {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.025, 7.6), stripeMat);
-      stripe.position.set(i * 0.72, 0.035, 20);
-      stripe.receiveShadow = true;
-      this.scene.add(stripe);
-    }
-    // Stop lines for Pembroke St East-West cars
-    const stopEW = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 4.0), stripeMat);
-    stopEW.position.set(-4.8, 0.035, 18.0);
-    this.scene.add(stopEW);
-    const stopEW2 = stopEW.clone();
-    stopEW2.position.set(4.8, 0.035, 22.0);
-    this.scene.add(stopEW2);
+    // Ground-level zebra bars, stop lines, sloped pram ramps & yellow TGSI pads
+    // are rendered cleanly by streetGeometry.ts with zero Z-fighting.
+    // Here we add the 3D upright crossing hardware & footpath markings.
 
     // Belisha flashing amber beacons on striped black-and-white poles
     this.addBelishaBeacon(-2.9, 24.7);
@@ -879,7 +784,7 @@ export class EppingWorld {
       new THREE.MeshBasicMaterial({ map: lookRightTex, transparent: true })
     );
     lookRightMesh.rotation.x = -Math.PI / 2;
-    lookRightMesh.position.set(0, 0.088, 25.1);
+    lookRightMesh.position.set(0, 0.088, 25.8);
     this.scene.add(lookRightMesh);
 
     const lookLeftTex = createRoadLookTextTexture('LOOK LEFT');
@@ -889,25 +794,10 @@ export class EppingWorld {
     );
     lookLeftMesh.rotation.x = -Math.PI / 2;
     lookLeftMesh.rotation.z = Math.PI;
-    lookLeftMesh.position.set(0, 0.088, 14.9);
+    lookLeftMesh.position.set(0, 0.088, 14.2);
     this.scene.add(lookLeftMesh);
 
-    // 2. Norfolk Rd Supervised School Zebra Crossing (z = -136, road runs NS, pedestrian walks EW)
-    for (let i = -3; i <= 3; i += 1) {
-      const stripe = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.025, 0.56), stripeMat);
-      stripe.position.set(44, 0.035, -136 + i * 0.78);
-      stripe.receiveShadow = true;
-      this.scene.add(stripe);
-    }
-    // Stop lines for Norfolk Rd North-South cars
-    const stopNS = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.025, 0.45), stripeMat);
-    stopNS.position.set(41.5, 0.035, -130.5);
-    this.scene.add(stopNS);
-    const stopNS2 = stopNS.clone();
-    stopNS2.position.set(46.5, 0.035, -141.5);
-    this.scene.add(stopNS2);
-
-    // Red-and-white NSW Children's Crossing flag posts
+    // Red-and-white NSW Children's Crossing flag posts & Belisha beacons on Norfolk Rd
     this.addChildCrossingPost(49.5, -132.5);
     this.addChildCrossingPost(38.5, -139.5);
     this.addBelishaBeacon(49.5, -139.5);
@@ -1145,18 +1035,8 @@ export class EppingWorld {
     this.buildFederationHouse(62, 43.5, Math.PI, false);
     this.buildFederationHouse(45, 43.5, Math.PI, false);
 
-    // Driveway + parked red Ute with flashing WHITE reverse lights at (52, 68.5)
-    const drive = new THREE.Mesh(
-      new THREE.BoxGeometry(4.2, 0.07, 9.0),
-      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.9 })
-    );
-    drive.position.set(52, 0.03, 68.5);
-    drive.receiveShadow = true;
-    this.scene.add(drive);
-
-    const ute = this.buildStaticReversingUte();
-    ute.position.set(52, 0, 68.4);
-    this.scene.add(ute);
+    // Side-carport driveways, flush footpath crossovers & reversing red ute at (58.6, 67.5)
+    // are built seamlessly by streetGeometry.ts!
 
     // Street trees along Oxford St East
     this.addJacarandaTree(44, 66.2, 0.95);
@@ -1165,59 +1045,6 @@ export class EppingWorld {
     this.addEucalyptusTree(35, 49.2, 1.0);
 
     return dad.rightArm;
-  }
-
-  private buildStaticReversingUte(): THREE.Group {
-    const grp = new THREE.Group();
-    const bodyMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
-    const trayMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#93c5fd', roughness: 0.2, metalness: 0.3 });
-
-    // Lower body
-    const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 4.4), bodyMat);
-    base.position.y = 0.72;
-    base.castShadow = true;
-    grp.add(base);
-
-    // Front cab (facing South into house, rear tailgate faces North toward Oxford St footpath!)
-    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.75, 1.8), bodyMat);
-    cab.position.set(0, 1.48, 0.7);
-    cab.castShadow = true;
-    grp.add(cab);
-
-    const win = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.52, 1.45), glassMat);
-    win.position.set(0, 1.5, 0.7);
-    grp.add(win);
-
-    // Rear open tray facing North (-Z)
-    const tray = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.35, 1.85), trayMat);
-    tray.position.set(0, 1.12, -1.15);
-    grp.add(tray);
-
-    // Bright flashing WHITE reverse lights on North tailgate!
-    const revMat = new THREE.MeshStandardMaterial({
-      color: '#ffffff',
-      emissive: '#fef9c3',
-      emissiveIntensity: 1.5
-    });
-    this.reverseLightMats.push(revMat);
-    for (const rx of [-0.72, 0.72]) {
-      const rev = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.1), revMat);
-      rev.position.set(rx, 0.85, -2.22);
-      grp.add(rev);
-    }
-
-    // Wheels
-    const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
-    for (const wx of [-1.02, 1.02]) {
-      for (const wz of [-1.35, 1.35]) {
-        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 14), wheelMat);
-        w.rotation.z = Math.PI / 2;
-        w.position.set(wx, 0.42, wz);
-        grp.add(w);
-      }
-    }
-    return grp;
   }
 
   private buildOxfordShopsAndLibrary(): void {

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { gameAudio } from './audio';
 import { CutscenePlayer } from './cutscene';
+import { GoogleFlowStudio } from './flowStudio';
 import {
   clampToWalkable,
   getLegLabelForPos,
@@ -23,6 +24,8 @@ class EppingWalkGame {
   private readonly world: EppingWorld;
   private readonly minimap: EppingMinimap;
   private readonly cutscene: CutscenePlayer;
+  private readonly flowStudio: GoogleFlowStudio;
+  private flowStudioPaused = false;
 
   // HUD & Modal DOM elements
   private readonly startOverlay: HTMLElement;
@@ -76,6 +79,15 @@ class EppingWalkGame {
       this.requireEl('minimap-canvas') as HTMLCanvasElement
     );
     this.cutscene = new CutscenePlayer();
+    this.flowStudio = new GoogleFlowStudio(
+      (paused) => {
+        this.flowStudioPaused = paused;
+      },
+      (scenarioId, objectUrl, fileName) => {
+        this.cutscene.setCustomVideoUrl(scenarioId, objectUrl);
+        this.showToast(`🎬 Loaded Google Flow MP4 "${fileName}" — ready to play in-game!`, 4.5);
+      }
+    );
 
     this.startOverlay = this.requireEl('start-overlay');
     this.hudRoot = this.requireEl('hud-root');
@@ -155,6 +167,7 @@ class EppingWalkGame {
     });
 
     window.addEventListener('keydown', (e) => {
+      if (this.flowStudio.isOpen()) return;
       const k = e.key.toLowerCase();
       if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
         if (this.phase === 'walking') {
@@ -247,7 +260,7 @@ class EppingWalkGame {
     }
 
     let isMoving = false;
-    if (this.phase === 'walking') {
+    if (this.phase === 'walking' && !this.flowStudioPaused) {
       this.runElapsedSec += dt;
       isMoving = this.updatePlayerMovement(dt);
       this.updateHudCounters();
@@ -257,7 +270,7 @@ class EppingWalkGame {
 
     this.world.setPlayerTransform(this.playerPos, this.playerHeading, isMoving, dt);
 
-    const simulateTraffic = this.phase === 'walking' || this.phase === 'title';
+    const simulateTraffic = !this.flowStudioPaused && (this.phase === 'walking' || this.phase === 'title');
     const worldStep = this.world.update(
       dt,
       this.playerPos,

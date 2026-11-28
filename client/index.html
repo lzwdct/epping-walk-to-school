@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en-AU">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Epping Safe Walk — Walk to Epping Public School</title>
+    <meta
+      name="description"
+      content="An interactive 3D Australian road and child safety walking game from home in Epping NSW 2121 to Epping Public School."
+    />
+  </head>
+  <body>
+    <div id="app">
+      <!-- 3D Three.js Canvas Mount -->
+      <div id="canvas-container" aria-label="Epping Safe Walk 3D world"></div>
+
+      <!-- Title / Welcome Overlay -->
+      <div id="start-screen" class="overlay-backdrop">
+        <div class="card hero-card">
+          <div class="hero-badge">Sydney NSW 2121 • Australian Child Safety Game</div>
+          <h1>Epping Safe Walk</h1>
+          <p class="hero-subtitle">
+            Walk safely from home to <strong>Epping Public School</strong> (2–16 Norfolk Rd, Epping).
+            Check your school gear with Dad, cross Sydney roads safely, and make smart choices along the way!
+          </p>
+          <div class="controls-grid">
+            <div class="control-pill">
+              <span class="control-icon">⌨️</span>
+              <div>
+                <strong>WASD / Arrow Keys</strong>
+                <span>Walk along the footpath</span>
+              </div>
+            </div>
+            <div class="control-pill">
+              <span class="control-icon">👆</span>
+              <div>
+                <strong>Click or Tap Ground</strong>
+                <span>Walk anywhere on desktop or iPad</span>
+              </div>
+            </div>
+            <div class="control-pill">
+              <span class="control-icon">🦓</span>
+              <div>
+                <strong>Zebra Crossings</strong>
+                <span>Cars stop at stripes — unmarked roads don't!</span>
+              </div>
+            </div>
+          </div>
+          <button id="btn-start-game" class="btn btn-primary btn-large">
+            Start Morning Walk
+          </button>
+          <p class="hero-footnote">
+            6 randomised Aussie safety challenges every walk • One mistake restarts from home to help you master every rule!
+          </p>
+        </div>
+      </div>
+
+      <!-- Active Gameplay HUD -->
+      <div id="hud" class="hud hidden">
+        <!-- Top Bar: Street Sign, Progress Compass, Audio Controls -->
+        <div class="hud-top">
+          <div class="street-plate">
+            <div class="street-suburb">EPPING NSW 2121</div>
+            <div id="hud-street-name" class="street-name">Home Front Porch</div>
+          </div>
+
+          <div class="compass-card">
+            <div class="compass-header">
+              <span class="compass-label">🏫 Epping Public School</span>
+              <span id="hud-distance" class="compass-distance">255 m to go</span>
+            </div>
+            <div class="progress-track">
+              <div id="hud-progress-fill" class="progress-fill"></div>
+              <div id="hud-progress-marker" class="progress-marker">🎒</div>
+            </div>
+            <div class="compass-meta">
+              <span id="hud-quest-count">Safety Quests: 0 / 6</span>
+              <span id="hud-attempt">Walk #1</span>
+            </div>
+          </div>
+
+          <div class="hud-actions">
+            <button id="btn-toggle-audio" class="icon-btn" title="Toggle music & sound effects" aria-label="Toggle sound">
+              🔊
+            </button>
+            <button id="btn-toggle-voice" class="icon-btn" title="Toggle Aussie voice narration" aria-label="Toggle voice narration">
+              🗣️
+            </button>
+          </div>
+        </div>
+
+        <!-- Road / Safety Contextual Alert Banner -->
+        <div id="hud-alert" class="road-alert hidden" role="status" aria-live="polite">
+          <span id="hud-alert-icon" class="road-alert-icon">⚠️</span>
+          <span id="hud-alert-text">Stop, Look, Listen, Think!</span>
+        </div>
+
+        <!-- Left Side: Dad's Morning Checklist -->
+        <aside id="hud-checklist" class="checklist-card">
+          <div class="checklist-title">Dad's Checklist</div>
+          <ul class="checklist-items">
+            <li id="chk-lunchbox"><span class="chk-box">☐</span> Lunchbox</li>
+            <li id="chk-water"><span class="chk-box">☐</span> Drink Bottle</li>
+            <li id="chk-bag"><span class="chk-box">☐</span> School Bag</li>
+            <li id="chk-hat"><span class="chk-box">☐</span> School Hat</li>
+          </ul>
+        </aside>
+
+        <!-- Bottom Left: Earned Safety Badges -->
+        <div id="hud-badges" class="badges-tray" aria-label="Earned safety badges"></div>
+
+        <!-- Bottom Right: Gentle Control Hint & Virtual Direction Pad for Touch -->
+        <div class="hud-hint">
+          Use <strong>WASD / Arrows</strong> or <strong>Click / Tap</strong> ahead to walk
+        </div>
+      </div>
+
+      <!-- Toast Notification (Positive Feedback / Dad Reminder) -->
+      <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+      <!-- Cutscene Overlay (Supports real Veo MP4 + illustrated Canvas fallback) -->
+      <div id="cutscene-overlay" class="cutscene-overlay hidden" aria-modal="true" role="dialog">
+        <div class="cutscene-stage">
+          <div class="cutscene-header">
+            <div id="cutscene-tag" class="cutscene-tag">SAFETY ENCOUNTER</div>
+            <div class="cutscene-controls">
+              <button id="btn-cutscene-voice" class="btn-chip" title="Toggle Aussie narration">🗣️ Voice: On</button>
+              <button id="btn-cutscene-skip" class="btn-chip btn-skip">Skip (ESC) ⏭</button>
+            </div>
+          </div>
+
+          <div class="cutscene-viewport">
+            <video id="cutscene-video" class="cutscene-media hidden" preload="auto" playsinline></video>
+            <canvas id="cutscene-canvas" class="cutscene-media" width="1280" height="720"></canvas>
+            <div class="cutscene-subtitle-wrap">
+              <div id="cutscene-speaker" class="cutscene-speaker">Narrator</div>
+              <p id="cutscene-subtitle" class="cutscene-subtitle"></p>
+            </div>
+          </div>
+
+          <div class="cutscene-progress-track">
+            <div id="cutscene-progress-bar" class="cutscene-progress-bar"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Choice Modal (Dad Checklist & Safety Quest Decisions) -->
+      <div id="choice-modal" class="overlay-backdrop hidden" aria-modal="true" role="dialog">
+        <div class="card decision-card">
+          <div id="choice-category" class="modal-eyebrow">Safety Decision</div>
+          <h2 id="choice-title">What should you do?</h2>
+          <p id="choice-prompt" class="modal-body"></p>
+          <div id="choice-buttons" class="choice-buttons"></div>
+        </div>
+      </div>
+
+      <!-- Fail / Educational Safety Lesson Modal -->
+      <div id="fail-modal" class="overlay-backdrop hidden" aria-modal="true" role="dialog">
+        <div class="card fail-card">
+          <div class="modal-eyebrow fail-eyebrow">Safety Lesson — Let's Try Again!</div>
+          <h2 id="fail-title">Whoa — Not Safe!</h2>
+          <p id="fail-reason" class="modal-body"></p>
+          <div class="rule-callout">
+            <div class="rule-callout-title">🇦🇺 NSW Safety Rule</div>
+            <p id="fail-rule"></p>
+          </div>
+          <button id="btn-restart-home" class="btn btn-primary btn-large">
+            Walk Again from Home
+          </button>
+        </div>
+      </div>
+
+      <!-- Victory Modal -->
+      <div id="victory-modal" class="overlay-backdrop hidden" aria-modal="true" role="dialog">
+        <div class="card victory-card">
+          <div class="victory-confetti" aria-hidden="true">🎉 🏫 ⭐ 🇦🇺 🎒</div>
+          <div class="modal-eyebrow victory-eyebrow">Mission Complete!</div>
+          <h2>Welcome to Epping Public School!</h2>
+          <p class="modal-body">
+            Ripper effort, mate! You walked safely all the way from home to
+            <strong>2–16 Norfolk Rd, Epping NSW 2121</strong> and made smart choices every step of the way.
+          </p>
+
+          <div class="stats-row">
+            <div class="stat-box">
+              <div class="stat-label">Walk Time</div>
+              <div id="victory-time" class="stat-value">0:00</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Attempts</div>
+              <div id="victory-attempts" class="stat-value">1</div>
+            </div>
+            <div class="stat-box">
+              <div class="stat-label">Safety Badges</div>
+              <div id="victory-badge-count" class="stat-value">6 / 6</div>
+            </div>
+          </div>
+
+          <div class="victory-badges-section">
+            <div class="victory-badges-title">Your Safety Badges Earned Today</div>
+            <div id="victory-badges" class="victory-badges-grid"></div>
+          </div>
+
+          <button id="btn-play-again" class="btn btn-primary btn-large">
+            Play Again (New Random Quests)
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

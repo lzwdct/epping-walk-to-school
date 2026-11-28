@@ -1,0 +1,16 @@
+# Dependencies & build output
+node_modules/
+client/node_modules/
+client/dist/
+
+# Firebase & environment
+.firebase/
+.firebaserc
+.env
+.env.local
+
+# Python & OS
+__pycache__/
+*.pyc
+.DS_Store
+*.log

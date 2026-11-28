@@ -1,0 +1,66 @@
+{
+  "project": "Epping Safe Walk",
+  "style_bible": "Warm Pixar-inspired stylised 3D animation, sunny Sydney NSW suburban morning light, clear blue sky, red-brick Aussie federation houses, pale eucalyptus gum trees, blooming purple jacaranda trees, expressive kid-friendly characters, primary school child wearing navy-and-gold Australian school uniform, backpack, and broad-brim sun hat. Safe, educational, never scary or graphic.",
+  "defaults": {
+    "duration_seconds": 6,
+    "aspect_ratio": "16:9",
+    "resolution": "720p",
+    "target_max_mb": 3
+  },
+  "scenes": [
+    {
+      "id": "00-dad-checklist",
+      "title": "Dad's Morning Checklist",
+      "prompt": "Warm Pixar-inspired stylised 3D animated scene on a sunny Sydney morning in Epping NSW. A friendly Australian dad stands on the front veranda of a red-brick federation house with blooming purple jacaranda trees nearby, waving warmly to his smiling primary school child stepping onto the garden path wearing a navy-and-gold school uniform, backpack, and broad-brim school sun hat. Smooth gentle dolly-in camera. Audio: cheerful morning birdsong and warm Australian dad voice calling out: 'Hey mate! Before you walk to Epping Public School, have you got your lunchbox, drink bottle, school bag, and your school hat? Remember, No Hat, No Play!'",
+      "negative_prompt": "dark, scary, realistic violence, blurry text, watermark"
+    },
+    {
+      "id": "01-stranger-lure",
+      "title": "Stranger Asking for Help",
+      "prompt": "Warm Pixar-inspired stylised 3D animated educational scene near sunny Epping NSW corner shops with blue striped awnings and eucalyptus trees. An unfamiliar adult standing beside a parked dark sedan gestures towards the open car boot, trying to wave over a cautious primary school child in a navy-and-gold Australian uniform and sun hat standing safely back on the concrete footpath. Medium cinematic camera framing the safe distance between them. Audio: gentle curious street ambience and unfamiliar adult voice saying: 'Excuse me kiddo, my little puppy ran off near my car, could you come help me carry this box?'",
+      "negative_prompt": "violent, threatening weapon, dark horror, watermark"
+    },
+    {
+      "id": "02-magpie-swoop",
+      "title": "Swooping Australian Magpie",
+      "prompt": "Warm Pixar-inspired stylised 3D animated scene on a bright spring morning beside green Epping Oval parkland lined with tall pale-bark eucalyptus gum trees in Sydney NSW. A black-and-white Australian magpie launches from a high gum branch and swoops swiftly overhead past a surprised primary school child in a navy-and-gold uniform wearing a broad-brim sun hat who shields their head calmly. Dynamic tracking shot looking slightly upward into sunny gum leaves. Audio: Australian magpie warble and sharp beak clack, rustling leaves.",
+      "negative_prompt": "blood, injury, graphic, realistic horror, watermark"
+    },
+    {
+      "id": "03-driveway-reversing",
+      "title": "Reversing Car in a Driveway",
+      "prompt": "Warm Pixar-inspired stylised 3D animated scene along a leafy residential footpath in Epping Sydney NSW with red-brick houses and white picket fences. A blue family sedan parked in a sloping concrete driveway switches on its bright white reverse lights and slowly begins backing towards the footpath while a primary school child in a navy-and-gold uniform stops attentively one step back at the edge of the driveway. Clear quarter-angle camera highlighting the glowing white reverse lights. Audio: car reversing beeps 'beep, beep, beep' and gentle engine hum.",
+      "negative_prompt": "crash, collision, injury, dark, watermark"
+    },
+    {
+      "id": "04-fake-pickup",
+      "title": "Your Dad Sent Me to Pick You Up!",
+      "prompt": "Warm Pixar-inspired stylised 3D animated scene on Pembroke Street in Epping NSW with jacaranda trees and suburban footpath. A silver sedan pulls up beside the kerb and an unfamiliar driver leans slightly towards the passenger window calling out to an alert primary school child in a navy-and-gold school uniform and broad-brim hat who steps carefully back away from the kerb. Over-the-shoulder educational framing. Audio: idling car engine and unfamiliar voice saying: 'Hey there! Hop in quick, your Dad had an emergency and asked me to drive you to school!'",
+      "negative_prompt": "violent, kidnapping depiction, dark horror, watermark"
+    },
+    {
+      "id": "05-brown-snake",
+      "title": "Eastern Brown Snake in Long Grass",
+      "prompt": "Warm Pixar-inspired stylised 3D animated nature-safety scene on a sunlit morning bushland footpath beside Devlins Creek in Epping NSW, surrounded by tall eucalyptus trees, sandstone boulders, and native tussock grass. A sleek stylised Eastern Brown Snake glides smoothly from the edge of the long grass near the sealed concrete path as a calm primary school child in a navy-and-gold uniform freezes safely several metres back on the path. Low-angle telephoto nature framing. Audio: soft rustling dry grass and subtle ssshh hiss, Sydney morning birds.",
+      "negative_prompt": "bite, blood, horror monster, aggressive gore, watermark"
+    },
+    {
+      "id": "06-loose-dog",
+      "title": "Unfamiliar Loose Dog",
+      "prompt": "Warm Pixar-inspired stylised 3D animated scene beside a sunny green Sydney suburban park in Epping NSW with wooden benches and gum trees. An excited unfamiliar tan dog without a lead trots through an open side gate barking energetically towards a primary school child in a navy-and-gold school uniform and sun hat standing calmly still like a tree with hands folded. Medium cinematic shot with warm daylight. Audio: energetic dog barking 'woof, woof!' and suburban park breeze.",
+      "negative_prompt": "biting, blood, vicious monster, scary horror, watermark"
+    },
+    {
+      "id": "07-fallen-powerline",
+      "title": "Fallen Powerline After a Sydney Storm",
+      "prompt": "Stylised 3D animated educational safety scene on an overcast post-storm morning in Epping Sydney NSW with damp concrete footpaths, fallen gum leaves, and a timber power pole. A snapped black overhead powerline sags down near the edge of the wet footpath emitting brief small blue-gold electrical sparks while a cautious primary school child in a navy-and-gold uniform stops far back at a safe distance. Wide cautionary framing showing plenty of clear space. Audio: crisp electrical crackle 'bzzzt' and light post-storm breeze.",
+      "negative_prompt": "electrocution, injury, fire disaster, graphic, watermark"
+    },
+    {
+      "id": "08-school-bus-blindspot",
+      "title": "Crossing Behind a School Bus",
+      "prompt": "Warm Pixar-inspired stylised 3D animated road-safety scene on Norfolk Road in Epping NSW with a bright yellow NSW 40 km/h School Zone sign and zebra crossing nearby. A large white, blue, and yellow Sydney NSW school bus stops at the kerbside bus shelter while cars pass along the far lane hidden behind the bus. A primary school child in a navy-and-gold uniform pauses thoughtfully on the footpath behind the bus rather than stepping out. Elevated quarter-angle view clearly showing the bus blind spot. Audio: air brake hiss of a Sydney bus and gentle school-zone traffic.",
+      "negative_prompt": "car crash, injury, dark, watermark"
+    }
+  ]
+}

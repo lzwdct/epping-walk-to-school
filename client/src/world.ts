@@ -1190,22 +1190,22 @@ export class EppingWorld {
     // Side-carport driveways, flush footpath crossovers & reversing red ute at (58.6, 67.5)
     // are built seamlessly by streetGeometry.ts!
 
-    // Street trees along Oxford St East
-    this.addJacarandaTree(44, 66.2, 0.95);
-    this.addEucalyptusTree(31.5, 66.8, 0.95);
-    this.addJacarandaTree(57, 49.2, 0.9);
-    this.addEucalyptusTree(35, 49.2, 1.0);
+    // Street trees along Oxford St East (strictly clear of all driveways & walkways)
+    this.addJacarandaTree(48.2, 66.8, 0.9);
+    this.addEucalyptusTree(31.5, 67.2, 0.9);
+    this.addJacarandaTree(57, 48.2, 0.9);
+    this.addEucalyptusTree(35, 48.2, 0.95);
 
     return dad.rightArm;
   }
 
   private buildOxfordShopsAndLibrary(): void {
-    // North side of Oxford St: Epping Library & Community Centre + Oxford St Bakery & Cafe
+    // North & South sides of Oxford St — strictly clear of Pembroke St walkway (x = -2.4..2.4)!
     const shopRow = [
       {
-        x: 13,
-        z: 45.2,
-        w: 11.5,
+        x: 18.0,
+        z: 44.0,
+        w: 8.5,
         h: 5.4,
         wallColor: '#e7dfd3',
         awningColor: '#0284c7',
@@ -1213,9 +1213,9 @@ export class EppingWorld {
         sub: '& COMMUNITY CENTRE'
       },
       {
-        x: 2.5,
-        z: 45.2,
-        w: 8.8,
+        x: 8.8,
+        z: 44.0,
+        w: 7.5,
         h: 4.8,
         wallColor: '#fde68a',
         awningColor: '#e11d48',
@@ -1224,8 +1224,8 @@ export class EppingWorld {
       },
       {
         x: 10.5,
-        z: 70.6,
-        w: 11.0,
+        z: 72.4,
+        w: 9.0,
         h: 4.8,
         wallColor: '#e0f2fe',
         awningColor: '#16a34a',
@@ -1299,7 +1299,7 @@ export class EppingWorld {
       const shopKeys: GlbModelKey[] = ['shop-a', 'shop-c', 'shop-f'];
       grp.userData.glbSwap = {
         key: shopKeys[shopRow.indexOf(s) % shopKeys.length],
-        opts: { targetHeight: 7.4, rotY: facingNorth ? Math.PI : 0 }
+        opts: { targetHeight: 6.4, rotY: facingNorth ? Math.PI : 0 }
       };
 
       this.scene.add(grp);

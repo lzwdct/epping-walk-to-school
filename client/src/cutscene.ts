@@ -71,13 +71,15 @@ export class CutscenePlayer {
     return el;
   }
 
+  private static readonly ASSET_VERSION = 'v3-veo31';
+
   /**
    * Warm-preload all 9 cutscene MP4 files in background so transitions are snappy.
    */
   public preloadAll(): void {
     for (const s of ALL_SCENARIOS) {
       const v = document.createElement('video');
-      v.src = `/assets/cutscenes/${s.videoFile}`;
+      v.src = `/assets/cutscenes/${s.videoFile}?v=${CutscenePlayer.ASSET_VERSION}`;
       v.preload = 'auto';
       v.playsInline = true;
       v.muted = true;
@@ -157,7 +159,8 @@ export class CutscenePlayer {
 
   private tryPlayMp4(scenario: ScenarioDef): void {
     const srcUrl =
-      this.customVideoUrls.get(scenario.id) ?? `/assets/cutscenes/${scenario.videoFile}`;
+      this.customVideoUrls.get(scenario.id) ??
+      `/assets/cutscenes/${scenario.videoFile}?v=${CutscenePlayer.ASSET_VERSION}`;
     let settled = false;
     let rafId = 0;
 
@@ -194,7 +197,7 @@ export class CutscenePlayer {
       if (!settled && this.videoEl.readyState < 2) {
         fallback();
       }
-    }, 2200);
+    }, 12000);
 
     const clearAll = (): void => {
       window.clearTimeout(loadTimeout);

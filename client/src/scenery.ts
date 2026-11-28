@@ -608,6 +608,11 @@ function buildEppingTownCentreSkyline(root: THREE.Group): void {
     penthouse.position.set(spec.width * 0.12, spec.height + 1.9, -spec.depth * 0.12);
     tower.add(penthouse);
 
+    const towerKeys = ['tower-a', 'tower-c', 'tower-e'] as const;
+    tower.userData.glbSwap = {
+      key: towerKeys[i % towerKeys.length],
+      opts: { targetHeight: spec.height }
+    };
     skylineGroup.add(tower);
   }
 
@@ -854,11 +859,17 @@ function buildSuburbanHouses(
       wireRing.position.y = 0.28;
       head.add(wireRing);
 
+      hoistBase.userData.keepWithGlb = true;
       hoistBase.add(head);
       house.add(hoistBase);
       hillsHoistHeads.push(head);
     }
 
+    const houseKeys = ['house-a', 'house-b', 'house-c', 'house-d', 'house-f', 'house-h', 'house-m', 'house-q'] as const;
+    house.userData.glbSwap = {
+      key: houseKeys[i % houseKeys.length],
+      opts: { targetHeight: 7.2 }
+    };
     houseGroup.add(house);
   }
 

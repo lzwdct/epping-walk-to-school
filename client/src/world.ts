@@ -7,6 +7,13 @@ import {
   SCHOOL_GATE_POS,
   TRAFFIC_LANES
 } from './mapData';
+import {
+  ALL_GLB_MODEL_KEYS,
+  applyStudioEnvironment,
+  GlbModelLibrary,
+  type GlbCloneOptions,
+  type GlbModelKey
+} from './modelRegistry';
 import { buildRichEppingScenery, type EppingSceneryController } from './scenery';
 import { buildPerfectStreetsAndDriveways } from './streetGeometry';
 import {
@@ -98,6 +105,8 @@ export class EppingWorld {
   private readonly reverseLightMats: THREE.MeshStandardMaterial[] = [];
   private reversingCarGroup: THREE.Group | null = null;
   private scenery: EppingSceneryController | null = null;
+  private readonly glbLib = new GlbModelLibrary();
+  private houseCounter = 0;
   private readonly flagMeshes: THREE.Mesh[] = [];
   private readonly routeChevrons: { mesh: THREE.Mesh; phase: number }[] = [];
   private readonly questBeacons: QuestBeacon[] = [];
@@ -140,8 +149,9 @@ export class EppingWorld {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.08;
+    this.renderer.toneMappingExposure = 1.12;
     container.appendChild(this.renderer.domElement);
+    applyStudioEnvironment(this.renderer, this.scene);
 
     // 1. Lighting & Player-Tracking 2048x2048 Soft Directional Sun
     const hemi = new THREE.HemisphereLight('#bfe4ff', '#6a8e54', 0.82);
@@ -175,6 +185,7 @@ export class EppingWorld {
     this.dadArm = this.buildHomeAndOxfordResidential();
     this.buildOxfordShopsAndLibrary();
     this.metroTrain = this.buildEppingStationRail();
+    this.metroTrain.userData.glbSwap = { key: '__TRAIN_CONSIST__' };
     this.buildPembrokePlazaAndJacarandas();
     const magpie = this.buildEppingOvalAndDevlinsCreek();
     this.magpieGroup = magpie.group;
@@ -196,6 +207,11 @@ export class EppingWorld {
     // 7. Player Avatar
     const playerParts = this.buildPlayerAvatar();
     this.playerGroup = playerParts.group;
+    this.playerGroup.userData.glbSwap = {
+      key: 'char-kid',
+      opts: { targetHeight: 1.85 },
+      addSchoolHat: true
+    };
     this.leftLeg = playerParts.leftLeg;
     this.rightLeg = playerParts.rightLeg;
     this.leftArm = playerParts.leftArm;
@@ -218,6 +234,84 @@ export class EppingWorld {
 
     this.snapCameraTo(HOME_SPAWN);
     window.addEventListener('resize', this.handleResize);
+    void this.hydrateGlbModels();
+  }
+
+  private async hydrateGlbModels(): Promise<void> {
+    await this.glbLib.preloadKeys([...ALL_GLB_MODEL_KEYS]);
+
+    // 1. Upgrade all tagged buildings, towers, houses, shops, trees & NPCs across scene & scenery
+    const swapTargets: THREE.Group[] = [];
+    this.scene.traverse((obj) => {
+      if (obj instanceof THREE.Group && obj.userData.glbSwap) {
+        swapTargets.push(obj);
+      }
+    });
+
+    for (const grp of swapTargets) {
+      const spec = grp.userData.glbSwap as {
+        key: GlbModelKey | '__TRAIN_CONSIST__';
+        opts?: GlbCloneOptions;
+        addSchoolHat?: boolean;
+      };
+      if (spec.key === '__TRAIN_CONSIST__') {
+        const train = this.glbLib.buildTrainConsist(9.5);
+        if (train) {
+          for (const child of [...grp.children]) {
+            child.visible = false;
+          }
+          grp.add(train);
+        }
+        continue;
+      }
+      this.glbLib.replaceGroupVisuals(grp, spec.key, spec.opts, true);
+      if (spec.addSchoolHat) {
+        const hat = this.glbLib.buildBroadBrimHat();
+        grp.add(hat);
+      }
+    }
+
+    // 2. Upgrade live traffic cars & buses (keeping glowing red brake lights!)
+    const carModelKeys: GlbModelKey[] = [
+      'car-sedan',
+      'car-suv',
+      'car-sports',
+      'car-suv-lux',
+      'car-van',
+      'car-taxi'
+    ];
+    this.vehicles.forEach((v, idx) => {
+      for (const bl of v.brakeLights) {
+        bl.userData.keepWithGlb = true;
+      }
+      const key: GlbModelKey = v.isBus
+        ? 'car-bus'
+        : carModelKeys[idx % carModelKeys.length];
+      this.glbLib.replaceGroupVisuals(
+        v.mesh,
+        key,
+        {
+          targetLength: v.isBus ? 8.4 : 4.35,
+          rotY: 0
+        },
+        true
+      );
+    });
+
+    // 3. Upgrade the reversing driveway ute (keeping flashing white reverse lights!)
+    if (this.reversingCarGroup) {
+      this.reversingCarGroup.traverse((child) => {
+        if (child instanceof THREE.Mesh && this.reverseLightMats.includes(child.material as THREE.MeshStandardMaterial)) {
+          child.userData.keepWithGlb = true;
+        }
+      });
+      this.glbLib.replaceGroupVisuals(
+        this.reversingCarGroup,
+        'car-ute',
+        { targetLength: 4.5, rotY: Math.PI },
+        true
+      );
+    }
   }
 
   private readonly handleResize = (): void => {
@@ -992,6 +1086,8 @@ export class EppingWorld {
     }
 
     if (isHome) {
+      const homeExtras = new THREE.Group();
+      homeExtras.userData.keepWithGlb = true;
       // White timber picket fence + classic red brick letterbox
       const fenceMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.72 });
       for (let fx = -6.2; fx <= 6.2; fx += 0.65) {
@@ -999,14 +1095,14 @@ export class EppingWorld {
         const picket = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 0.12), fenceMat);
         picket.position.set(fx, 0.58, -9.8);
         picket.castShadow = true;
-        grp.add(picket);
+        homeExtras.add(picket);
       }
       const rail = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.12, 0.14), fenceMat);
       rail.position.set(-4.1, 0.75, -9.8);
-      grp.add(rail);
+      homeExtras.add(rail);
       const rail2 = rail.clone();
       rail2.position.x = 4.1;
-      grp.add(rail2);
+      homeExtras.add(rail2);
 
       // Brick letterbox
       const box = new THREE.Mesh(
@@ -1015,8 +1111,16 @@ export class EppingWorld {
       );
       box.position.set(2.5, 0.62, -9.7);
       box.castShadow = true;
-      grp.add(box);
+      homeExtras.add(box);
+      grp.add(homeExtras);
     }
+
+    const houseKeys: GlbModelKey[] = ['house-d', 'house-b', 'house-f', 'house-c', 'house-m'];
+    grp.userData.glbSwap = {
+      key: isHome ? 'house-d' : houseKeys[this.houseCounter % houseKeys.length],
+      opts: { targetHeight: 7.8, rotY: Math.PI }
+    };
+    this.houseCounter += 1;
 
     this.scene.add(grp);
   }
@@ -1031,8 +1135,9 @@ export class EppingWorld {
 
     // 3D Dad waving warmly on the verandah!
     const dad = this.buildFriendlyAdult('#0f766e', '#1e293b', '#fed7aa', false);
-    dad.group.position.set(66.2, 0.35, 70.8);
+    dad.group.position.set(66.2, 0.1, 70.2);
     dad.group.rotation.y = Math.PI; // Facing North toward player & street
+    dad.group.userData.glbSwap = { key: 'char-dad', opts: { targetHeight: 2.05 } };
     this.scene.add(dad.group);
 
     // Neighbouring Oxford St Federation houses (South & North sides)
@@ -1132,8 +1237,9 @@ export class EppingWorld {
         new THREE.PlaneGeometry(s.w * 0.84, 1.45),
         new THREE.MeshBasicMaterial({ map: signTex })
       );
-      sign.position.set(0, s.h - 0.9, frontDir * 3.65);
+      sign.position.set(0, s.h + 1.15, frontDir * 4.2);
       if (facingNorth) sign.rotation.y = Math.PI;
+      sign.userData.keepWithGlb = true;
       grp.add(sign);
 
       // Large glowing shopfront window
@@ -1148,6 +1254,12 @@ export class EppingWorld {
       );
       win.position.set(0, 1.45, frontDir * 3.62);
       grp.add(win);
+
+      const shopKeys: GlbModelKey[] = ['shop-a', 'shop-c', 'shop-f'];
+      grp.userData.glbSwap = {
+        key: shopKeys[shopRow.indexOf(s) % shopKeys.length],
+        opts: { targetHeight: 7.4, rotY: facingNorth ? Math.PI : 0 }
+      };
 
       this.scene.add(grp);
     }
@@ -1761,6 +1873,10 @@ export class EppingWorld {
       grp.add(m);
     });
 
+    grp.userData.glbSwap = {
+      key: 'tree-oak',
+      opts: { targetHeight: 7.6, foliageTint: '#a855f7' }
+    };
     this.scene.add(grp);
   }
 
@@ -1795,6 +1911,10 @@ export class EppingWorld {
       grp.add(leaf);
     });
 
+    grp.userData.glbSwap = {
+      key: 'tree-gum',
+      opts: { targetHeight: 9.2 }
+    };
     this.scene.add(grp);
     return grp;
   }

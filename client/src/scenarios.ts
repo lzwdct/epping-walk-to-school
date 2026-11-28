@@ -10,27 +10,26 @@ export const DAD_CHECKLIST_SCENARIO: ScenarioDef = {
   speaker: 'Dad on the Verandah',
   videoFile: '00-dad-checklist.mp4',
   subtitleLines: [
-    "G'day mate! Before you head off to Epping Public School, let's do our quick safety check.",
-    'Broad-brim navy hat on? Water bottle packed? Ears open — no headphones near roads!',
-    'Remember: stay on the footpath and always Stop, Look, Listen, and Think before crossing.'
+    'Morning mate! Got your lunchbox, water bottle, school bag, and school hat?',
+    'Remember — No Hat, No Play! Stay alert and walk safely to Epping Public School.'
   ],
   narrationText:
-    "G'day mate! Before you head off to Epping Public School, let's do our quick safety check. Broad-brim hat on, water bottle packed, ears open with no headphones, and remember to Stop, Look, Listen, and Think at every road. Ready to walk safely?",
-  promptQuestion: 'Are you ready for a safe walk to Epping Public School?',
+    'Morning mate! Got your lunchbox, water bottle, school bag, and school hat? Remember — No Hat, No Play!',
+  promptQuestion: 'Have you got your lunchbox, water bottle, school bag, and school hat?',
   choices: [
     {
-      label: "Yes Dad! Hat on, ears open, and I'll Stop, Look, Listen & Think!",
+      label: "Yes Dad! Lunchbox, water bottle, school bag & hat — I'm ready!",
       isSafe: true,
       feedbackTitle: 'Awesome Start, Mate!',
       feedbackBody:
-        'Great job! Keep following the golden footpath chevrons along Oxford St, Pembroke St, Epping Oval, and Norfolk Rd.'
+        'Great job! Follow the golden footpath arrows along Oxford St, Pembroke St, Epping Oval, and Norfolk Rd.'
     },
     {
-      label: "No worries Dad — I'll sprint with headphones on and race the cars!",
+      label: 'Oops, no — I forgot my hat and water bottle!',
       isSafe: false,
-      feedbackTitle: 'Hold On — Safety First!',
+      feedbackTitle: 'No Hat, No Play!',
       feedbackBody:
-        'Running near roads or wearing headphones stops you from hearing reversing cars, bike bells, and traffic. Always walk calmly with your ears and eyes alert.'
+        'In Sydney schools you always need your broad-brim sun hat, water bottle, lunchbox, and bag packed before stepping out the front gate!'
     }
   ],
   triggerPos: { x: 68, z: 64.5 },
@@ -42,261 +41,261 @@ export const DAD_CHECKLIST_SCENARIO: ScenarioDef = {
 
 export const RANDOM_QUEST_POOL: ScenarioDef[] = [
   {
-    id: '01-reversing-driveway',
+    id: '03-driveway-reversing',
     order: 1,
     legName: 'Leg 1 — Oxford St East',
     badgeName: 'Driveway Detective',
     badgeIcon: '🚗',
-    title: 'Reversing Ute in the Driveway',
+    title: 'Reversing Car in the Driveway',
     speaker: 'Safety Alert — Oxford St',
-    videoFile: '01-reversing-driveway.mp4',
+    videoFile: '03-driveway-reversing.mp4',
     subtitleLines: [
-      'Whoa! Listen to that beeping and look at those bright white lights on the ute in the driveway.',
-      'The driver is reversing out towards the Oxford Street footpath and might not see a child behind the tailgate!'
+      'Hold on! A family car ahead just put on its white reverse lights and is backing across your footpath!',
+      'Drivers reversing out of driveways have huge blind spots behind their car.'
     ],
     narrationText:
-      'Whoa! Look at the white reversing lights and listen to the beeping on that ute in the driveway. Drivers reversing out can have big blind spots behind their car. What should you do right now?',
-    promptQuestion: 'A ute has its white reversing lights on in a driveway ahead. What do you do?',
+      'Hold on! A car just put on its reverse lights and is backing across your footpath. What should you do?',
+    promptQuestion: 'A car has its white reversing lights on in a driveway ahead. What do you do?',
     choices: [
       {
-        label: 'Stop well back on the footpath and wait until the ute finishes backing out.',
+        label: 'Stop one step back and wait until the car finishes backing out or the driver sees you.',
         isSafe: true,
         feedbackTitle: 'Top Driveway Detective!',
         feedbackBody:
-          'Spot on! White reverse lights and engine noise mean a car is backing out. Always stop clear of the driveway until it is completely safe.'
+          'Spot on! White reverse lights and beeping mean a car is backing out. Always stop well clear of the driveway until it is completely safe.'
       },
       {
-        label: 'Quickly dash behind the ute before it reaches the footpath.',
+        label: 'Quickly dash behind the reversing car before it reaches the footpath.',
         isSafe: false,
         feedbackTitle: 'Danger — Reversing Blind Spot!',
         feedbackBody:
-          'Never run behind a reversing car! Drivers often cannot see children behind tall utes or SUVs. Always stop well back and wait.'
+          'Never run behind a reversing car! Drivers often cannot see children behind tall SUVs or utes. Always stop well back and wait.'
       }
     ],
-    triggerPos: { x: 52, z: 62 },
-    triggerRadius: 3.1,
+    triggerPos: { x: 58.6, z: 62 },
+    triggerRadius: 3.2,
     accentColor: '#ef4444',
     storybookTheme: 'driveway'
   },
   {
-    id: '02-stranger-car',
-    order: 3,
+    id: '01-stranger-lure',
+    order: 2,
     legName: 'Leg 1 — Oxford St Shops',
     badgeName: 'Safe Space Champion',
     badgeIcon: '🛡️',
-    title: 'Unfamiliar Adult by Oxford St Shops',
-    speaker: 'Safety Alert — Epping Town Centre',
-    videoFile: '02-stranger-car.mp4',
+    title: 'Stranger Asking for Help',
+    speaker: 'Safety Alert — Oxford St Shops',
+    videoFile: '01-stranger-lure.mp4',
     subtitleLines: [
-      'A car slows down near Oxford Street shops and an adult you do not know leans out the window.',
-      '"Hey kiddo, your mum asked me to give you a lift to school — hop in, I have lollies!"'
+      'Outside the Oxford Street shops, a stranger by a parked silver car asks you to come over and help them.',
+      'Remember: safe adults NEVER ask children they do not know for help!'
     ],
     narrationText:
-      'A car slows down near Oxford Street shops and an adult you do not know offers you a lift and lollies. Even if someone sounds friendly, what is the safe thing to do?',
-    promptQuestion: 'An adult you do not know offers you a lift to school. What should you do?',
+      'Outside the Oxford Street shops, a stranger asks you to come to their car to help. What should you do?',
+    promptQuestion: 'A stranger by a parked car says they are in trouble and asks for your help. What do you do?',
     choices: [
       {
-        label: 'Say "NO!", step back from the kerb, and walk briskly into the busy Epping Library or shop to tell an adult.',
+        label: 'Say "NO!", keep your distance, and tell a trusted adult inside the nearby shop.',
         isSafe: true,
         feedbackTitle: 'Brilliant Safe-Space Choice!',
         feedbackBody:
-          'Never get into a car with someone unless your parents arranged it with a trusted family plan. Step away, yell NO if needed, and go straight to a safe public place.'
+          'Safe adults ask other adults for help — never kids! Stepping away and going straight to a busy shop or trusted adult keeps you safe.'
       },
       {
-        label: 'Walk right up to the open car door to chat and see if they really know Mum.',
+        label: 'Walk over to their car to help them out.',
         isSafe: false,
-        feedbackTitle: 'Keep Your Safe Distance!',
+        feedbackTitle: 'Never Go Near a Stranger’s Car!',
         feedbackBody:
-          'Never walk close to an unfamiliar car or accept rides or treats. Step well back from the kerb and head immediately to a trusted adult or busy shop.'
+          'Even if someone says they are in trouble or lost a pet, never follow them or go near their car. Say NO and get help from a trusted adult.'
       }
     ],
     triggerPos: { x: 10, z: 62 },
-    triggerRadius: 3.1,
+    triggerRadius: 3.2,
     accentColor: '#8b5cf6',
     storybookTheme: 'stranger'
   },
   {
-    id: '03-unmarked-crossing',
-    order: 2,
-    legName: 'Leg 1 — Oxford St Side-Street',
-    badgeName: 'Stop-Look-Listen Star',
-    badgeIcon: '👀',
-    title: 'Unmarked Side-Street Crossing',
-    speaker: 'Road Safety Check',
-    videoFile: '03-unmarked-crossing.mp4',
+    id: '04-fake-pickup',
+    order: 3,
+    legName: 'Leg 2 — Pembroke St South',
+    badgeName: 'Safe Word Star',
+    badgeIcon: '🔐',
+    title: '“Your Dad Sent Me to Pick You Up!”',
+    speaker: 'Safety Alert — Pembroke St',
+    videoFile: '04-fake-pickup.mp4',
     subtitleLines: [
-      'Ahead is a busy side-street off Oxford Street with NO zebra crossing or traffic lights.',
-      'In Australia, cars drive on the LEFT — so the closest traffic comes from your RIGHT first!'
+      'An unfamiliar blue car slows down along Pembroke Street and the driver says your dad asked them to drive you to school.',
+      'Never get into a car with anyone unless your parents arranged it and they know your family Safe Word!'
     ],
     narrationText:
-      'Ahead is an unmarked side-street off Oxford Street with live traffic and no zebra crossing. In Australia, cars drive on the left. What is the safest way to cross?',
-    promptQuestion: 'How should you cross this unmarked side-street on Oxford Street?',
+      'An unfamiliar driver claims your dad asked them to pick you up and drive you to school. What should you do?',
+    promptQuestion: 'A driver you do not know says Dad sent them to drive you to school. What do you do?',
     choices: [
       {
-        label: 'Stop one step back from the kerb, Look Right, Look Left, Look Right again, Listen, and walk only when clear.',
+        label: 'Refuse firmly — they do not know our family Safe Word! Step back and go to a trusted adult or school.',
         isSafe: true,
-        feedbackTitle: 'Stop, Look, Listen, Think Pro!',
+        feedbackTitle: 'Smart Safe-Word Hero!',
         feedbackBody:
-          'Well done! Now watch the real cars carefully on the road ahead and cross only when both lanes are completely clear!'
+          'Spot on! Never hop into a car with someone you do not know, even if they mention Mum or Dad. Keep back from the kerb and find a trusted adult.'
       },
       {
-        label: 'Jog straight across between moving cars because they will probably slow down for you.',
+        label: 'Hop into the car quickly so you are not late for school.',
         isSafe: false,
-        feedbackTitle: 'Never Assume Cars Will Stop!',
+        feedbackTitle: 'Never Accept Unplanned Rides!',
         feedbackBody:
-          'At an unmarked road, drivers are not expecting a child to dart out. Always Stop back from the kerb, Look Right-Left-Right, Listen, and wait for a clear gap.'
+          'NSW Police warn kids never to enter a vehicle with anyone unless parents planned it ahead of time. Step away and tell a trusted adult immediately.'
       }
     ],
-    triggerPos: { x: 31, z: 62 },
-    triggerRadius: 3.0,
-    accentColor: '#f97316',
+    triggerPos: { x: 0, z: 42 },
+    triggerRadius: 3.2,
+    accentColor: '#6366f1',
+    storybookTheme: 'stranger'
+  },
+  {
+    id: '07-fallen-powerline',
+    order: 4,
+    legName: 'Leg 2 — Pembroke St North',
+    badgeName: 'Storm Safety Pro',
+    badgeIcon: '⚡',
+    title: 'Fallen Powerline After a Sydney Storm',
+    speaker: 'Electrical Safety Alert',
+    videoFile: '07-fallen-powerline.mp4',
+    subtitleLines: [
+      'Careful! After last night’s Sydney storm, a dark electrical powerline is sagging and sparking beside the wet footpath!',
+      'Always treat EVERY fallen wire as live and deadly — stay at least 10 metres away.'
+    ],
+    narrationText:
+      'Careful! A fallen electrical powerline is sparking beside the wet footpath after the storm. What should you do?',
+    promptQuestion: 'You spot a fallen powerline sparking beside the wet footpath. What do you do?',
+    choices: [
+      {
+        label: 'Stay at least 10 metres away, detour safely around it, and tell an adult or the school office.',
+        isSafe: true,
+        feedbackTitle: 'Top Storm Safety Pro!',
+        feedbackBody:
+          'Well done! Ausgrid and Endeavour Energy warn never to go within 10 metres of a fallen wire — electricity can travel through wet ground!'
+      },
+      {
+        label: 'Jump quickly over the wire or push it aside with a dry stick.',
+        isSafe: false,
+        feedbackTitle: 'Danger — Live Powerline!',
+        feedbackBody:
+          'Never touch, jump over, or poke a fallen powerline with anything! Keep at least 10 metres clear and report it to an adult right away.'
+      }
+    ],
+    triggerPos: { x: 0, z: 4 },
+    triggerRadius: 3.2,
+    accentColor: '#eab308',
     storybookTheme: 'unmarked'
   },
   {
-    id: '04-pembroke-zebra',
-    order: 4,
-    legName: 'Leg 2 — Pembroke St Zebra Crossing',
-    badgeName: 'Zebra Crossing Pro',
-    badgeIcon: '🦓',
-    title: 'Pembroke St Zebra Crossing',
-    speaker: 'Safety Alert — Epping Station Plaza',
-    videoFile: '04-pembroke-zebra.mp4',
-    subtitleLines: [
-      'You have reached the Pembroke Street Zebra Crossing near Epping Station with flashing amber beacons!',
-      'Cars are approaching — remember, painted white stripes alone cannot stop a car until the driver actually brakes.'
-    ],
-    narrationText:
-      'You have arrived at the Pembroke Street Zebra Crossing with flashing amber beacons. Cars are approaching along Pembroke Street. What should you do before stepping onto the white stripes?',
-    promptQuestion: 'Before stepping onto the Pembroke Street Zebra Crossing, what must you do?',
-    choices: [
-      {
-        label: 'Wait at the kerb, make eye contact with the drivers, and cross only after ALL cars come to a complete stop.',
-        isSafe: true,
-        feedbackTitle: 'Zebra Crossing Champion!',
-        feedbackBody:
-          'Spot on! Watch for the glowing red brake lights and wait until every car has completely stopped before walking steadily across.'
-      },
-      {
-        label: 'Step straight out without looking because pedestrians always have right of way.',
-        isSafe: false,
-        feedbackTitle: 'Wait for Wheels to Stop!',
-        feedbackBody:
-          'Even at a zebra crossing, a distracted driver needs time to brake. Always wait at the kerb until cars stop completely and you make eye contact.'
-      }
-    ],
-    triggerPos: { x: 0, z: 27.5 },
-    triggerRadius: 3.0,
-    accentColor: '#eab308',
-    storybookTheme: 'zebra'
-  },
-  {
-    id: '05-e-scooter-footpath',
+    id: '06-loose-dog',
     order: 5,
     legName: 'Leg 2 — Pembroke St Jacaranda Walk',
-    badgeName: 'Footpath Smart',
-    badgeIcon: '🔔',
-    title: 'Fast Cyclist & E-Scooter Behind You',
-    speaker: 'Safety Alert — Pembroke St',
-    videoFile: '05-e-scooter-footpath.mp4',
+    badgeName: 'Stand Like a Tree',
+    badgeIcon: '🐕',
+    title: 'Unfamiliar Loose Dog',
+    speaker: 'Animal Safety Alert',
+    videoFile: '06-loose-dog.mp4',
     subtitleLines: [
-      'Ring-ring! A fast rider zooms along the shared Jacaranda path behind you on Pembroke Street!',
-      'Keeping predictable and alert on shared footpaths keeps everyone safe from collisions.'
+      'Near the park benches, an unfamiliar dog without a leash spots you and trots over barking excitedly!',
+      'Running or screaming can trigger a dog to chase — staying still like a tree helps it calm down.'
     ],
     narrationText:
-      'Ring-ring! You hear a bike bell coming fast from behind on the shared path along Pembroke Street. How should you react so nobody crashes?',
-    promptQuestion: 'You hear a bell from a fast bike or e-scooter approaching behind you. What do you do?',
+      'An unfamiliar dog without a leash trots over barking excitedly. What is the safest thing to do?',
+    promptQuestion: 'An unfamiliar dog without a leash runs toward you barking. What should you do?',
     choices: [
       {
-        label: 'Keep calmly to the LEFT side of the footpath in a straight line so they can pass safely on your right.',
+        label: 'Stand still like a Tree — fold your arms, look down, stay quiet and calm until it walks away.',
         isSafe: true,
-        feedbackTitle: 'Smooth Shared-Path Skills!',
+        feedbackTitle: 'Stand-Like-a-Tree Champion!',
         feedbackBody:
-          'Ripper choice! In Australia we keep left on footpaths too. Moving predictably to the left lets riders pass safely without sudden swerves.'
+          'Ripper choice! Standing still with arms folded and no direct eye contact makes you boring to a loose dog so it safely loses interest.'
       },
       {
-        label: 'Zig-zag suddenly across the footpath to dodge them while looking down at your shoes.',
+        label: 'Scream and sprint away, or reach your hand out to pat its head.',
         isSafe: false,
-        feedbackTitle: 'Stay Predictable on Shared Paths!',
+        feedbackTitle: 'Never Run From or Pat Unknown Dogs!',
         feedbackBody:
-          'Sudden zig-zags make it impossible for riders to pass safely. Always keep left, stay alert, and avoid stepping onto the road kerb.'
+          'Running makes dogs chase, and reaching toward an unfamiliar dog can startle it. Always Stand Like a Tree and ask owners before patting any dog.'
       }
     ],
     triggerPos: { x: 24, z: -22 },
-    triggerRadius: 3.1,
+    triggerRadius: 3.2,
     accentColor: '#06b6d4',
     storybookTheme: 'scooter'
   },
   {
-    id: '06-magpie-swoop',
+    id: '02-magpie-swoop',
     order: 6,
     legName: 'Leg 3 — Epping Oval Parkland',
     badgeName: 'Magpie Whisperer',
     badgeIcon: '🐦',
-    title: 'Swooping Magpie by Epping Oval',
+    title: 'Swooping Australian Magpie',
     speaker: 'Spring Wildlife Alert',
-    videoFile: '06-magpie-swoop.mp4',
+    videoFile: '02-magpie-swoop.mp4',
     subtitleLines: [
-      'Whoosh! An Australian magpie nesting near Epping Oval glides overhead during spring swooping season!',
-      'It is only trying to protect its chicks — panicking or running into traffic is much more dangerous!'
+      'Heads up! It is spring nesting season beside Epping Oval, and an Australian magpie dives down from a tall gum tree!',
+      'Keep your hat on, protect your eyes, and walk steadily out of its territory.'
     ],
     narrationText:
-      'Whoosh! A nesting Australian magpie circles above the gum trees near Epping Oval. What is the safest way to get past without getting hurt?',
-    promptQuestion: 'A spring magpie swoops near Epping Oval. What is the smartest move?',
+      'Heads up! A swooping Australian magpie just dived down from the gum tree beside Epping Oval. What should you do?',
+    promptQuestion: 'A spring magpie swoops near Epping Oval. What is the safest move?',
     choices: [
       {
-        label: 'Keep your broad-brim hat on, stay calm, keep watching it, and walk steadily out of its territory.',
+        label: 'Protect your head with your hat and arms, watch it calmly, and walk briskly out of its zone.',
         isSafe: true,
         feedbackTitle: 'True Aussie Wildlife Pro!',
         feedbackBody:
-          'Awesome! Walking calmly with your hat on protects your eyes and avoids tripping or running onto the road. Magpie zones are usually only 50 metres wide.'
+          'Awesome! Walking calmly with your hat on protects your eyes and keeps you safe from tripping or running into traffic.'
       },
       {
-        label: 'Scream, wave sticks at the bird, and sprint blindly toward the street.',
+        label: 'Fight back with a stick or scream and sprint blindly away.',
         isSafe: false,
         feedbackTitle: 'Stay Calm Around Magpies!',
         feedbackBody:
-          'Waving sticks agitates magpies even more, and sprinting blindly can cause falls or send you into traffic. Protect your eyes with your hat and walk calmly away.'
+          'Waving sticks agitates magpies even more, and sprinting blindly can send you onto a road. Shield your head and walk calmly away.'
       }
     ],
     triggerPos: { x: 52, z: -46 },
-    triggerRadius: 3.1,
+    triggerRadius: 3.2,
     accentColor: '#10b981',
     storybookTheme: 'magpie'
   },
   {
-    id: '07-devlins-creek-snake',
+    id: '05-brown-snake',
     order: 7,
     legName: 'Leg 3 — Devlins Creek Bushland',
     badgeName: 'Bushland Guardian',
-    badgeIcon: '🌿',
-    title: 'Long Grass Along Devlins Creek',
+    badgeIcon: '🐍',
+    title: 'Eastern Brown Snake in Long Grass',
     speaker: 'Bushland Safety Alert',
-    videoFile: '07-devlins-creek-snake.mp4',
+    videoFile: '05-brown-snake.mp4',
     subtitleLines: [
-      'Your handball rolls off the path into the thick long grass near Devlins Creek bushland!',
-      'On warm Sydney mornings, shy native snakes like red-bellied black snakes love sunbathing in long creek grass.'
+      'Whoa, freeze! Right beside the long grass along Devlins Creek, an Eastern Brown Snake slithers near the path!',
+      'Australian snakes are shy — give them plenty of space and never poke long grass.'
     ],
     narrationText:
-      'A ball rolls into the thick long grass near Devlins Creek bushland! On warm Sydney days, native snakes can rest quietly in tall grass. What should you do?',
-    promptQuestion: 'Something interesting is hidden in the thick long grass beside Devlins Creek. What do you do?',
+      'Whoa, freeze! An Eastern Brown Snake just slithered out of the long grass beside Devlins Creek. What should you do?',
+    promptQuestion: 'You spot an Eastern Brown Snake near the edge of the path. What do you do?',
     choices: [
       {
-        label: 'Stay strictly on the paved parkland path and leave long bushland grass undisturbed.',
+        label: 'Freeze, slowly back away, stay on the clear sealed footpath, and tell a teacher or adult.',
         isSafe: true,
         feedbackTitle: 'Smart Bushland Guardian!',
         feedbackBody:
-          'Well done! Sticking to clear paved footpaths keeps both you and Sydney native wildlife completely safe.'
+          'Well done! Freezing and backing away slowly gives the snake space to slither back into the bushland safely.'
       },
       {
-        label: 'Wade barefoot into the thick grass and poke around with a stick to look for it.',
+        label: 'Walk closer for a look or poke it away with a stick.',
         isSafe: false,
-        feedbackTitle: 'Keep Out of Long Creek Grass!',
+        feedbackTitle: 'Never Approach or Poke Snakes!',
         feedbackBody:
-          'Never reach or poke sticks into long grass, logs, or creek banks where Sydney snakes may be resting. Always stick to clear footpaths!'
+          'Snakes only defend themselves when cornered or poked. Always freeze, slowly step back, stay on paved footpaths, and tell an adult.'
       }
     ],
     triggerPos: { x: 52, z: -74 },
-    triggerRadius: 3.1,
+    triggerRadius: 3.2,
     accentColor: '#22c55e',
     storybookTheme: 'snake'
   },
@@ -306,30 +305,30 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
     legName: 'Leg 4 — Norfolk Rd 40 km/h School Zone',
     badgeName: 'School Zone Hero',
     badgeIcon: '🚌',
-    title: 'Norfolk Rd School Bus Blind Spot',
+    title: 'Crossing Behind a School Bus',
     speaker: 'NSW 40 km/h School Zone',
     videoFile: '08-school-bus-blindspot.mp4',
     subtitleLines: [
-      'A big blue-and-white Sydney NSW School Bus is stopped right outside Epping Public School on Norfolk Road!',
-      'Its flashing lights warn drivers to slow to 40 km/h — AND the giant bus blocks drivers from seeing children darting past it.'
+      'Almost at Epping Public School! A big blue-and-white Sydney bus is stopped right across from the school gate on Norfolk Road.',
+      'Never dash across behind or in front of a stopped bus — passing drivers cannot see you!'
     ],
     narrationText:
-      'A blue-and-white NSW School Bus is stopped on Norfolk Road right near Epping Public School. You want to cross to the school gate. What is the safest way?',
-    promptQuestion: 'A big school bus is parked on Norfolk Road. How should you cross to Epping Public School?',
+      'Almost at Epping Public School! A big bus just stopped right across from the school gate on Norfolk Road. What should you do?',
+    promptQuestion: 'A big Sydney bus is stopped on Norfolk Road across from school. How do you cross?',
     choices: [
       {
-        label: 'Walk past the bus to the supervised School Zebra Crossing and wait for the Lollipop Supervisor to signal you across.',
+        label: 'Wait until the bus pulls away or walk to the supervised School Zebra Crossing to cross safely.',
         isSafe: true,
         feedbackTitle: 'Norfolk Rd School Zone Hero!',
         feedbackBody:
-          'Brilliant! Never cross right in front of or behind a bus. Always wait until the bus pulls away or use the supervised School Crossing!'
+          'Brilliant! Transport for NSW teaches kids never to cross right behind or in front of a bus — wait until it leaves and use the crossing!'
       },
       {
-        label: 'Slip straight out into Norfolk Road right behind the parked school bus.',
+        label: 'Run straight across Norfolk Road right behind the stopped bus.',
         isSafe: false,
         feedbackTitle: 'Watch Out for Bus Blind Spots!',
         feedbackBody:
-          'Cars passing a stopped bus cannot see you stepping out from behind it! Always walk to the supervised crossing or wait until the bus has driven off.'
+          'Passing drivers cannot see a child stepping out from behind a big bus! Always wait until the bus drives off and use the Zebra Crossing.'
       }
     ],
     triggerPos: { x: 52, z: -118 },

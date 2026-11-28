@@ -71,7 +71,7 @@ export class CutscenePlayer {
     return el;
   }
 
-  private static readonly ASSET_VERSION = 'v4-veo31-all';
+  private static readonly ASSET_VERSION = 'v5-all-veo31-glb';
 
   /**
    * Warm-preload all 9 cutscene MP4 files in background so transitions are snappy.

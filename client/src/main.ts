@@ -470,6 +470,7 @@ class EppingWalkGame {
 
     // 2. Strictly hide choice modal while cutscene / voice narration plays!
     this.choiceModal.classList.add('hidden');
+    gameAudio.fadeBgmForCutscene();
     gameAudio.playQuestTrigger();
 
     // 3. Play full cutscene video (or fallback storyboard + speech) to completion or Skip
@@ -519,6 +520,7 @@ class EppingWalkGame {
     }
 
     gameAudio.playSafeSuccess();
+    gameAudio.resumeBgmAfterCutscene();
 
     if (scenario.isIntroChecklist) {
       this.checklistDone = true;

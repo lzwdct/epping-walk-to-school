@@ -1,13 +1,32 @@
 /**
- * Lightweight Web Audio synthesizer for warm, kid-friendly game SFX.
- * Zero external audio assets required; respects user mute toggle.
+ * Game Audio Manager:
+ * - Plays joyful Google Lyria-002 morning walk BGM (`/assets/audio/morning-walk-bgm.mp3`)
+ *   with smooth fade-out during Veo 3.1 cutscenes and fade-in when walking resumes.
+ * - Lightweight Web Audio SFX for warm, kid-friendly game feedback.
  */
 class GameAudio {
   private ctx: AudioContext | null = null;
-  public muted = false;
+  private bgm: HTMLAudioElement | null = null;
+  private bgmFadeRaf = 0;
+  private bgmTargetVol = 0.28;
+  private _muted = false;
+
+  public get muted(): boolean {
+    return this._muted;
+  }
+
+  public set muted(val: boolean) {
+    this._muted = val;
+    if (this.bgm) {
+      this.bgm.muted = val;
+      if (!val && this.bgm.paused && this.bgmTargetVol > 0) {
+        void this.bgm.play().catch(() => {});
+      }
+    }
+  }
 
   private ensureContext(): AudioContext | null {
-    if (this.muted) return null;
+    if (this._muted) return null;
     if (!this.ctx && typeof window !== 'undefined') {
       const AudioCtx =
         window.AudioContext ||
@@ -23,8 +42,59 @@ class GameAudio {
     return this.ctx;
   }
 
+  private ensureBgm(): HTMLAudioElement | null {
+    if (typeof window === 'undefined') return null;
+    if (!this.bgm) {
+      const el = new Audio('/assets/audio/morning-walk-bgm.mp3?v=v4-lyria');
+      el.loop = true;
+      el.preload = 'auto';
+      el.volume = 0;
+      el.muted = this._muted;
+      this.bgm = el;
+    }
+    return this.bgm;
+  }
+
+  private rampBgmVolume(target: number, durationMs = 600): void {
+    const el = this.ensureBgm();
+    if (!el) return;
+    cancelAnimationFrame(this.bgmFadeRaf);
+    this.bgmTargetVol = target;
+
+    if (target > 0 && el.paused && !this._muted) {
+      void el.play().catch(() => {});
+    }
+
+    const startVol = el.volume;
+    const startTime = performance.now();
+    const step = (now: number): void => {
+      const t = Math.min(1, (now - startTime) / Math.max(1, durationMs));
+      el.volume = Math.max(0, Math.min(1, startVol + (target - startVol) * t));
+      if (t < 1) {
+        this.bgmFadeRaf = requestAnimationFrame(step);
+      } else if (target <= 0.001) {
+        el.pause();
+      }
+    };
+    this.bgmFadeRaf = requestAnimationFrame(step);
+  }
+
+  public startBgm(): void {
+    this.ensureBgm();
+    this.rampBgmVolume(0.28, 900);
+  }
+
+  public fadeBgmForCutscene(): void {
+    this.rampBgmVolume(0.0, 400);
+  }
+
+  public resumeBgmAfterCutscene(): void {
+    this.rampBgmVolume(0.28, 800);
+  }
+
   public unlock(): void {
     this.ensureContext();
+    this.ensureBgm();
   }
 
   private playTone(

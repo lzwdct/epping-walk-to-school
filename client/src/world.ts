@@ -7,6 +7,7 @@ import {
   SCHOOL_GATE_POS,
   TRAFFIC_LANES
 } from './mapData';
+import { buildRichEppingScenery, type EppingSceneryController } from './scenery';
 import { buildPerfectStreetsAndDriveways } from './streetGeometry';
 import {
   createBrickTextures,
@@ -96,6 +97,7 @@ export class EppingWorld {
   private readonly wigWagRight: THREE.MeshStandardMaterial[] = [];
   private readonly reverseLightMats: THREE.MeshStandardMaterial[] = [];
   private reversingCarGroup: THREE.Group | null = null;
+  private scenery: EppingSceneryController | null = null;
   private readonly flagMeshes: THREE.Mesh[] = [];
   private readonly routeChevrons: { mesh: THREE.Mesh; phase: number }[] = [];
   private readonly questBeacons: QuestBeacon[] = [];
@@ -167,6 +169,7 @@ export class EppingWorld {
     this.buildTerrainAndStreets();
     this.buildCrossings();
     this.buildRouteChevrons();
+    this.scenery = buildRichEppingScenery(this.scene);
 
     // 4. Epping NSW 2121 Landmarks
     this.dadArm = this.buildHomeAndOxfordResidential();
@@ -451,6 +454,9 @@ export class EppingWorld {
     }
     if (this.reversingCarGroup) {
       this.reversingCarGroup.position.z = 67.5 - Math.sin(this.elapsedSec * 1.45) * 0.42;
+    }
+    if (this.scenery) {
+      this.scenery.update(this.elapsedSec, dt);
     }
 
     // 8. Pulse golden route guide chevrons sequentially

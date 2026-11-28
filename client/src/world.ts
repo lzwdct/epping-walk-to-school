@@ -1,1545 +1,2348 @@
 import * as THREE from 'three';
-import { ROADS } from './traffic';
-import type { ActiveQuestSlot, QuestId } from './types';
+import {
+  CROSSINGS,
+  HOME_FACING,
+  HOME_SPAWN,
+  ROAD_SEGMENTS,
+  ROUTE_WAYPOINTS,
+  SCHOOL_GATE_POS,
+  TRAFFIC_LANES
+} from './mapData';
+import {
+  createAsphaltTextures,
+  createBrickTextures,
+  createEucalyptusBarkTexture,
+  createFlagTexture,
+  createFootpathTextures,
+  createGrassTexture,
+  createNswSchoolZone40Texture,
+  createRoadLookTextTexture,
+  createSignTexture,
+  createTerracottaRoofTextures
+} from './textures';
+import type {
+  ActiveQuestState,
+  TrafficLaneDef,
+  Vec2,
+  VehicleTelemetry
+} from './types';
 
-export const SCHOOL_GATE_Z = -255;
-export const WALK_MIN_X = -8.5;
-export const WALK_MAX_X = 8.5;
-export const WALK_MAX_Z = 2.5;
-export const WALK_MIN_Z = -257;
-
-interface AnimatedProp {
-  update: (t: number) => void;
+interface SimVehicle {
+  id: string;
+  lane: TrafficLaneDef;
+  mesh: THREE.Group;
+  wheels: THREE.Mesh[];
+  brakeLights: THREE.Mesh[];
+  isBus: boolean;
+  posCoord: number;
+  currentSpeed: number;
+  braking: boolean;
+  x: number;
+  z: number;
+  heading: number;
+  halfLen: number;
+  halfWidth: number;
 }
 
-interface QuestMarkerVisual {
-  slotIndex: number;
+interface DustPuff {
+  mesh: THREE.Mesh;
+  age: number;
+  maxAge: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
+interface ConfettiPiece {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  rx: number;
+  ry: number;
+}
+
+interface QuestBeacon {
+  questId: string;
   group: THREE.Group;
-  ringMat: THREE.MeshBasicMaterial;
-  beacon: THREE.Mesh;
+  ring: THREE.Mesh;
+  diamond: THREE.Mesh;
+  ringMat: THREE.MeshStandardMaterial;
+  diamondMat: THREE.MeshStandardMaterial;
 }
 
 export class EppingWorld {
-  readonly scene: THREE.Scene;
-  readonly camera: THREE.PerspectiveCamera;
-  readonly renderer: THREE.WebGLRenderer;
-  readonly groundMesh: THREE.Mesh;
+  public readonly scene: THREE.Scene;
+  public readonly camera: THREE.PerspectiveCamera;
+  public readonly renderer: THREE.WebGLRenderer;
 
-  readonly playerGroup = new THREE.Group();
-  private readonly playerLeftLeg = new THREE.Group();
-  private readonly playerRightLeg = new THREE.Group();
-  private readonly playerLeftArm = new THREE.Group();
-  private readonly playerRightArm = new THREE.Group();
-  private readonly playerHatGroup = new THREE.Group();
-  private readonly playerBackpack = new THREE.Group();
+  private readonly sun: THREE.DirectionalLight;
+  private readonly playerGroup: THREE.Group;
+  private readonly leftLeg: THREE.Mesh;
+  private readonly rightLeg: THREE.Mesh;
+  private readonly leftArm: THREE.Mesh;
+  private readonly rightArm: THREE.Mesh;
+  private readonly backpack: THREE.Mesh;
 
-  private readonly dadArm = new THREE.Group();
-  private readonly teacherArm = new THREE.Group();
-  private readonly targetRing: THREE.Mesh;
+  private readonly dadArm: THREE.Group;
+  private readonly teacherArm: THREE.Group;
+  private readonly lollipopArm: THREE.Group;
+  private readonly magpieGroup: THREE.Group;
+  private readonly magpieLeftWing: THREE.Mesh;
+  private readonly magpieRightWing: THREE.Mesh;
+  private readonly metroTrain: THREE.Group;
+  private readonly clouds: THREE.Group[] = [];
+  private readonly swayingGums: THREE.Group[] = [];
   private readonly flashingBeacons: THREE.MeshStandardMaterial[] = [];
-  private readonly questPropsGroup = new THREE.Group();
-  private readonly questMarkers: QuestMarkerVisual[] = [];
-  private readonly animatedProps: AnimatedProp[] = [];
-  private readonly confettiGroup = new THREE.Group();
+  private readonly wigWagLeft: THREE.MeshStandardMaterial[] = [];
+  private readonly wigWagRight: THREE.MeshStandardMaterial[] = [];
+  private readonly reverseLightMats: THREE.MeshStandardMaterial[] = [];
+  private readonly flagMeshes: THREE.Mesh[] = [];
+  private readonly routeChevrons: { mesh: THREE.Mesh; phase: number }[] = [];
+  private readonly questBeacons: QuestBeacon[] = [];
+  private readonly vehicles: SimVehicle[] = [];
 
-  private walkPhase = 0;
-  private elapsedTime = 0;
-  private hatBounceTimer = 0;
+  private readonly petalPoints: THREE.Points;
+  private readonly petalBasePositions: Float32Array;
+  private readonly dustPuffs: DustPuff[] = [];
+  private readonly confetti: ConfettiPiece[] = [];
+  private confettiActive = false;
+
+  private readonly clickMarker: THREE.Mesh;
+  private clickMarkerAge = 99;
+
+  private readonly raycaster = new THREE.Raycaster();
+  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+
+  private readonly cameraTarget = new THREE.Vector3(HOME_SPAWN.x, 0, HOME_SPAWN.z);
+  private cameraZoom = 1.0;
+
+  public trainZ = 10;
+  private walkCycle = 0;
+  private dustCooldown = 0;
+  private elapsedSec = 0;
 
   constructor(container: HTMLElement) {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x8bc9f7);
-    this.scene.fog = new THREE.Fog(0xb6defa, 62, 165);
+    this.scene.fog = new THREE.FogExp2('#d7ecff', 0.0028);
 
-    this.camera = new THREE.PerspectiveCamera(
-      44,
-      container.clientWidth / Math.max(1, container.clientHeight),
-      0.5,
-      260
-    );
-    this.camera.position.set(14, 17, 16);
+    const width = container.clientWidth || window.innerWidth;
+    const height = container.clientHeight || window.innerHeight;
+    this.camera = new THREE.PerspectiveCamera(42, width / height, 0.5, 480);
 
-    this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+    this.renderer = new THREE.WebGLRenderer({
+      antialias: true,
+      powerPreference: 'high-performance'
+    });
+    this.renderer.setSize(width, height);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-    this.renderer.setSize(container.clientWidth, container.clientHeight);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.08;
     container.appendChild(this.renderer.domElement);
 
-    this.setupLights();
-    this.groundMesh = this.buildTerrainAndRoads();
-    this.buildSuburbanCorridor();
-    this.buildPlayerAvatar();
-    this.targetRing = this.buildTargetRing();
-    this.scene.add(this.questPropsGroup);
-    this.scene.add(this.confettiGroup);
-    this.buildVictoryConfetti();
-  }
-
-  resize(width: number, height: number): void {
-    this.camera.aspect = width / Math.max(1, height);
-    this.camera.updateProjectionMatrix();
-    this.renderer.setSize(width, height);
-  }
-
-  private setupLights(): void {
-    const hemi = new THREE.HemisphereLight(0xdff3ff, 0x6ea657, 0.92);
+    // 1. Lighting & Player-Tracking 2048x2048 Soft Directional Sun
+    const hemi = new THREE.HemisphereLight('#bfe4ff', '#6a8e54', 0.82);
     this.scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(0xfff4d6, 1.55);
-    sun.position.set(36, 52, 28);
-    sun.castShadow = true;
-    sun.shadow.mapSize.width = 2048;
-    sun.shadow.mapSize.height = 2048;
-    sun.shadow.camera.near = 10;
-    sun.shadow.camera.far = 210;
-    sun.shadow.camera.left = -45;
-    sun.shadow.camera.right = 45;
-    sun.shadow.camera.top = 75;
-    sun.shadow.camera.bottom = -75;
-    sun.shadow.bias = -0.0005;
-    this.scene.add(sun);
+    this.sun = new THREE.DirectionalLight('#fff5db', 1.65);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.camera.near = 5;
+    this.sun.shadow.camera.far = 160;
+    const d = 46;
+    this.sun.shadow.camera.left = -d;
+    this.sun.shadow.camera.right = d;
+    this.sun.shadow.camera.top = d;
+    this.sun.shadow.camera.bottom = -d;
+    this.sun.shadow.bias = -0.0005;
+    this.scene.add(this.sun);
+    this.scene.add(this.sun.target);
 
-    // Subtle warm sun disc in sky
-    const sunDisc = new THREE.Mesh(
-      new THREE.SphereGeometry(5.5, 16, 16),
-      new THREE.MeshBasicMaterial({ color: 0xfff5c2, fog: false })
-    );
-    sunDisc.position.set(58, 72, -160);
-    this.scene.add(sunDisc);
-  }
+    // 2. Sky Dome & Clouds
+    this.buildSkyDome();
+    this.buildClouds();
 
-  private makeSignTexture(
-    lines: string[],
-    bg: string,
-    fg: string,
-    accent?: string,
-    width = 512,
-    height = 192
-  ): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = width;
-    canvas.height = height;
-    const ctx = canvas.getContext('2d')!;
+    // 3. Ground, Roads, Footpaths, Crossings & Route Chevrons
+    this.buildTerrainAndStreets();
+    this.buildCrossings();
+    this.buildRouteChevrons();
 
-    ctx.fillStyle = bg;
-    ctx.fillRect(0, 0, width, height);
+    // 4. Epping NSW 2121 Landmarks
+    this.dadArm = this.buildHomeAndOxfordResidential();
+    this.buildOxfordShopsAndLibrary();
+    this.metroTrain = this.buildEppingStationRail();
+    this.buildPembrokePlazaAndJacarandas();
+    const magpie = this.buildEppingOvalAndDevlinsCreek();
+    this.magpieGroup = magpie.group;
+    this.magpieLeftWing = magpie.leftWing;
+    this.magpieRightWing = magpie.rightWing;
+    const schoolActors = this.buildNorfolkSchoolZoneAndSchool();
+    this.teacherArm = schoolActors.teacherArm;
+    this.lollipopArm = schoolActors.lollipopArm;
+    this.buildStreetSigns();
 
-    if (accent) {
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = 14;
-      ctx.strokeRect(7, 7, width - 14, height - 14);
-    }
+    // 5. Floating Purple Jacaranda Petals
+    const petals = this.buildJacarandaPetals();
+    this.petalPoints = petals.points;
+    this.petalBasePositions = petals.basePositions;
 
-    ctx.fillStyle = fg;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
+    // 6. Live Traffic Vehicles
+    this.buildTrafficVehicles();
 
-    const lineGap = height / (lines.length + 1);
-    lines.forEach((line, idx) => {
-      const fontSize = idx === 0 ? Math.min(44, Math.floor(width / Math.max(10, line.length * 0.62))) : 26;
-      ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
-      ctx.fillText(line, width / 2, lineGap * (idx + 1));
+    // 7. Player Avatar
+    const playerParts = this.buildPlayerAvatar();
+    this.playerGroup = playerParts.group;
+    this.leftLeg = playerParts.leftLeg;
+    this.rightLeg = playerParts.rightLeg;
+    this.leftArm = playerParts.leftArm;
+    this.rightArm = playerParts.rightArm;
+    this.backpack = playerParts.backpack;
+    this.setPlayerTransform(HOME_SPAWN, HOME_FACING, false, 0);
+
+    // 8. Click-to-Walk Ground Ring Marker
+    const ringGeo = new THREE.RingGeometry(0.42, 0.72, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide
     });
+    this.clickMarker = new THREE.Mesh(ringGeo, ringMat);
+    this.clickMarker.position.y = 0.08;
+    this.scene.add(this.clickMarker);
 
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+    this.snapCameraTo(HOME_SPAWN);
+    window.addEventListener('resize', this.handleResize);
   }
 
-  private makeSchoolZone40Texture(): THREE.CanvasTexture {
-    const canvas = document.createElement('canvas');
-    canvas.width = 256;
-    canvas.height = 384;
-    const ctx = canvas.getContext('2d')!;
+  private readonly handleResize = (): void => {
+    const parent = this.renderer.domElement.parentElement;
+    const w = parent?.clientWidth || window.innerWidth;
+    const h = parent?.clientHeight || window.innerHeight;
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(w, h);
+  };
 
-    ctx.fillStyle = '#f6c338';
-    ctx.fillRect(0, 0, 256, 384);
-    ctx.strokeStyle = '#182230';
-    ctx.lineWidth = 10;
-    ctx.strokeRect(8, 8, 240, 368);
-
-    ctx.fillStyle = '#182230';
-    ctx.textAlign = 'center';
-    ctx.font = '900 38px system-ui, sans-serif';
-    ctx.fillText('SCHOOL', 128, 58);
-    ctx.fillText('ZONE', 128, 98);
-
-    // Classic NSW red 40 circle
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(128, 200, 68, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = '#d12c24';
-    ctx.lineWidth = 16;
-    ctx.stroke();
-
-    ctx.fillStyle = '#182230';
-    ctx.font = '900 68px system-ui, sans-serif';
-    ctx.fillText('40', 128, 224);
-
-    ctx.font = '800 22px system-ui, sans-serif';
-    ctx.fillText('8–9:30 AM', 128, 314);
-    ctx.fillText('2:30–4 PM', 128, 346);
-
-    const tex = new THREE.CanvasTexture(canvas);
-    tex.colorSpace = THREE.SRGBColorSpace;
-    return tex;
+  public adjustZoom(delta: number): void {
+    this.cameraZoom = Math.max(0.76, Math.min(1.38, this.cameraZoom + delta));
   }
 
-  private buildTerrainAndRoads(): THREE.Mesh {
-    // Lush suburban grass base
-    const grass = new THREE.Mesh(
-      new THREE.PlaneGeometry(140, 340),
-      new THREE.MeshStandardMaterial({ color: 0x76b859, roughness: 0.94 })
+  public screenToGround(clientX: number, clientY: number): Vec2 | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
     );
-    grass.rotation.x = -Math.PI / 2;
-    grass.position.set(0, -0.04, -130);
-    grass.receiveShadow = true;
-    this.scene.add(grass);
-
-    // Main concrete footpath running from Home (z=+6) to Epping Public School (z=-260)
-    const footpath = new THREE.Mesh(
-      new THREE.PlaneGeometry(6.8, 268),
-      new THREE.MeshStandardMaterial({ color: 0xdad3c4, roughness: 0.88 })
-    );
-    footpath.rotation.x = -Math.PI / 2;
-    footpath.position.set(0, 0.01, -128);
-    footpath.receiveShadow = true;
-    this.scene.add(footpath);
-
-    // Kerb strips along footpath edges
-    const kerbMat = new THREE.MeshStandardMaterial({ color: 0xbcb5a6, roughness: 0.85 });
-    for (const side of [-3.55, 3.55]) {
-      const kerb = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.12, 268), kerbMat);
-      kerb.position.set(side, 0.04, -128);
-      kerb.receiveShadow = true;
-      this.scene.add(kerb);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+      return { x: hit.x, z: hit.z };
     }
+    return null;
+  }
 
-    // Subtle paving lines along footpath for sense of walking speed
-    const paverMat = new THREE.MeshStandardMaterial({ color: 0xc2baa9, roughness: 0.9 });
-    for (let z = 4; z >= -256; z -= 4) {
-      const line = new THREE.Mesh(new THREE.PlaneGeometry(6.6, 0.1), paverMat);
-      line.rotation.x = -Math.PI / 2;
-      line.position.set(0, 0.015, z);
-      this.scene.add(line);
+  public showClickRipple(pos: Vec2): void {
+    this.clickMarker.position.set(pos.x, 0.09, pos.z);
+    this.clickMarkerAge = 0;
+  }
+
+  public snapCameraTo(pos: Vec2): void {
+    this.cameraTarget.set(pos.x, 0, pos.z);
+    this.updateCameraAndSun(pos, HOME_FACING, 1);
+  }
+
+  public syncQuestBeacons(quests: ActiveQuestState[]): void {
+    for (const b of this.questBeacons) {
+      this.scene.remove(b.group);
     }
+    this.questBeacons.length = 0;
 
-    // Build all 3 Sydney roads crossing the footpath
-    const asphaltMat = new THREE.MeshStandardMaterial({ color: 0x3b424d, roughness: 0.86 });
-    const whitePaintMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.65 });
+    for (const q of quests) {
+      const group = new THREE.Group();
+      group.position.set(q.scenario.triggerPos.x, 0, q.scenario.triggerPos.z);
 
-    for (const road of ROADS) {
-      const asphalt = new THREE.Mesh(
-        new THREE.PlaneGeometry(130, road.halfWidth * 2),
-        asphaltMat
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: q.completed ? '#22c55e' : '#facc15',
+        emissive: q.completed ? '#15803d' : '#b45309',
+        emissiveIntensity: 0.55,
+        roughness: 0.3
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.11, 12, 32), ringMat);
+      ring.rotation.x = Math.PI / 2;
+      ring.position.y = 0.14;
+      group.add(ring);
+
+      const diamondMat = new THREE.MeshStandardMaterial({
+        color: q.completed ? '#4ade80' : '#fde047',
+        emissive: q.completed ? '#16a34a' : '#d97706',
+        emissiveIntensity: 0.6,
+        roughness: 0.25,
+        metalness: 0.2
+      });
+      const diamond = new THREE.Mesh(new THREE.OctahedronGeometry(0.55, 0), diamondMat);
+      diamond.position.y = 2.6;
+      diamond.castShadow = true;
+      group.add(diamond);
+
+      this.scene.add(group);
+      this.questBeacons.push({
+        questId: q.scenario.id,
+        group,
+        ring,
+        diamond,
+        ringMat,
+        diamondMat
+      });
+    }
+  }
+
+  public markQuestBeaconComplete(questId: string): void {
+    const b = this.questBeacons.find((item) => item.questId === questId);
+    if (!b) return;
+    b.ringMat.color.set('#22c55e');
+    b.ringMat.emissive.set('#15803d');
+    b.diamondMat.color.set('#4ade80');
+    b.diamondMat.emissive.set('#16a34a');
+    b.diamond.scale.setScalar(0.65);
+  }
+
+  public triggerVictoryConfetti(): void {
+    this.clearConfetti();
+    this.confettiActive = true;
+    const colors = ['#facc15', '#38bdf8', '#f43f5e', '#4ade80', '#a855f7', '#fb923c'];
+    const geo = new THREE.PlaneGeometry(0.32, 0.18);
+
+    for (let i = 0; i < 110; i += 1) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: colors[i % colors.length],
+        side: THREE.DoubleSide
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(
+        SCHOOL_GATE_POS.x + (Math.random() - 0.5) * 6,
+        2.5 + Math.random() * 4,
+        SCHOOL_GATE_POS.z + (Math.random() - 0.5) * 6
       );
-      asphalt.rotation.x = -Math.PI / 2;
-      asphalt.position.set(0, 0.03, road.z);
-      asphalt.receiveShadow = true;
-      this.scene.add(asphalt);
-
-      // Dashed white centreline
-      for (let x = -54; x <= 54; x += 6.5) {
-        if (road.hasZebraCrossing && Math.abs(x) < 5.5) continue;
-        const dash = new THREE.Mesh(new THREE.PlaneGeometry(3.2, 0.2), whitePaintMat);
-        dash.rotation.x = -Math.PI / 2;
-        dash.position.set(x, 0.04, road.z);
-        this.scene.add(dash);
-      }
-
-      if (road.hasZebraCrossing) {
-        // Crisp white Zebra Crossing stripes
-        for (let sx = -2.75; sx <= 2.75; sx += 1.1) {
-          const stripe = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.62, road.halfWidth * 1.75),
-            whitePaintMat
-          );
-          stripe.rotation.x = -Math.PI / 2;
-          stripe.position.set(sx, 0.045, road.z);
-          this.scene.add(stripe);
-        }
-
-        // Stop lines upstream for AU left-hand drive
-        const stopEast = new THREE.Mesh(new THREE.PlaneGeometry(0.45, road.halfWidth - 0.5), whitePaintMat);
-        stopEast.rotation.x = -Math.PI / 2;
-        stopEast.position.set(-4.8, 0.045, road.z - road.halfWidth * 0.5);
-        this.scene.add(stopEast);
-
-        const stopWest = new THREE.Mesh(new THREE.PlaneGeometry(0.45, road.halfWidth - 0.5), whitePaintMat);
-        stopWest.rotation.x = -Math.PI / 2;
-        stopWest.position.set(4.8, 0.045, road.z + road.halfWidth * 0.5);
-        this.scene.add(stopWest);
-
-        // Classic NSW flashing amber Zebra Crossing poles & beacons
-        this.addZebraBeaconPole(-4.3, road.z + road.halfWidth + 0.8);
-        this.addZebraBeaconPole(4.3, road.z - road.halfWidth - 0.8);
-      } else {
-        // Unmarked road kerb warning bollards (subtle visual cue!)
-        this.addStreetSign(-4.4, road.z + road.halfWidth + 1.0, ['STOP • LOOK', 'NO ZEBRA'], '#d94a38', '#ffffff');
-      }
-
-      if (road.isSchoolZone) {
-        // Classic NSW School Zone painted "dragon's teeth" triangles along road edges
-        for (const x of [-16, -12, -8, 8, 12, 16]) {
-          for (const side of [-1, 1]) {
-            const tooth = new THREE.Mesh(new THREE.CircleGeometry(0.55, 3), whitePaintMat);
-            tooth.rotation.x = -Math.PI / 2;
-            tooth.rotation.z = side === 1 ? Math.PI / 2 : -Math.PI / 2;
-            tooth.position.set(x, 0.045, road.z + side * (road.halfWidth - 0.7));
-            this.scene.add(tooth);
-          }
-        }
-      }
+      this.scene.add(mesh);
+      this.confetti.push({
+        mesh,
+        vx: (Math.random() - 0.5) * 6.5,
+        vy: 3.5 + Math.random() * 5.5,
+        vz: (Math.random() - 0.5) * 6.5,
+        rx: (Math.random() - 0.5) * 9,
+        ry: (Math.random() - 0.5) * 9
+      });
     }
-
-    return grass;
   }
 
-  private addZebraBeaconPole(x: number, z: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.11, 0.11, 4.1, 10),
-      new THREE.MeshStandardMaterial({ color: 0x2a3441 })
-    );
-    pole.position.y = 2.05;
-    pole.castShadow = true;
-    group.add(pole);
-
-    // Yellow NSW pedestrian diamond sign
-    const diamond = new THREE.Mesh(
-      new THREE.BoxGeometry(0.95, 0.95, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0xf6c338, roughness: 0.4 })
-    );
-    diamond.position.set(0, 2.75, 0);
-    diamond.rotation.z = Math.PI / 4;
-    group.add(diamond);
-
-    // Flashing amber beacon globe on top
-    const beaconMat = new THREE.MeshStandardMaterial({
-      color: 0xffa726,
-      emissive: 0xff9100,
-      emissiveIntensity: 1.4,
-      roughness: 0.25,
-    });
-    this.flashingBeacons.push(beaconMat);
-    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 14), beaconMat);
-    globe.position.y = 4.25;
-    group.add(globe);
-
-    this.scene.add(group);
-  }
-
-  private addStreetSign(x: number, z: number, lines: string[], bg: string, fg: string): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.08, 3.0, 8),
-      new THREE.MeshStandardMaterial({ color: 0x64748b })
-    );
-    pole.position.y = 1.5;
-    group.add(pole);
-
-    const tex = this.makeSignTexture(lines, bg, fg, '#ffffff', 384, 160);
-    const board = new THREE.Mesh(
-      new THREE.BoxGeometry(2.3, 0.95, 0.1),
-      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 })
-    );
-    board.position.y = 2.95;
-    board.castShadow = true;
-    group.add(board);
-
-    this.scene.add(group);
-  }
-
-  private addSchoolZone40Sign(x: number, z: number): void {
-    const group = new THREE.Group();
-    group.position.set(x, 0, z);
-
-    const pole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.09, 0.09, 3.4, 8),
-      new THREE.MeshStandardMaterial({ color: 0x64748b })
-    );
-    pole.position.y = 1.7;
-    group.add(pole);
-
-    const sign = new THREE.Mesh(
-      new THREE.BoxGeometry(1.35, 2.0, 0.12),
-      new THREE.MeshStandardMaterial({ map: this.makeSchoolZone40Texture(), roughness: 0.4 })
-    );
-    sign.position.y = 3.1;
-    sign.castShadow = true;
-    group.add(sign);
-
-    // Flashing NSW School Zone amber LEDs above sign
-    const ledMat = new THREE.MeshStandardMaterial({
-      color: 0xffb703,
-      emissive: 0xffaa00,
-      emissiveIntensity: 1.5,
-    });
-    this.flashingBeacons.push(ledMat);
-    for (const dx of [-0.36, 0.36]) {
-      const led = new THREE.Mesh(new THREE.SphereGeometry(0.16, 12, 12), ledMat);
-      led.position.set(dx, 4.25, 0.04);
-      group.add(led);
+  public clearConfetti(): void {
+    this.confettiActive = false;
+    for (const c of this.confetti) {
+      this.scene.remove(c.mesh);
     }
-
-    this.scene.add(group);
+    this.confetti.length = 0;
   }
 
-  private buildSuburbanCorridor(): void {
-    // --- HOME & DAD ON PORCH (z = +7) ---
-    this.buildHomeAndDad();
-
-    // --- ZONE 1: Crandon Rd / Oxford St Aussie Houses (z: -6 to -36 & -56) ---
-    this.addAussieHouse(-14.5, -14, 0xb8523d, 0x8f3c26, 0);
-    this.addAussieHouse(14.5, -18, 0xe8dcc4, 0x3b6e5c, Math.PI);
-    this.addAussieHouse(-14.5, -31, 0xc46b4c, 0x6f3928, 0);
-    this.addAussieHouse(14.5, -33, 0xd8c3a5, 0x334155, Math.PI);
-    this.addStreetSign(4.5, -38.5, ['CRANDON RD', 'OXFORD ST'], '#16325b', '#ffffff');
-
-    // Blooming purple Jacarandas & Eucalyptus gum trees in Zone 1
-    this.addJacarandaTree(-7.2, -9);
-    this.addGumTree(7.4, -12);
-    this.addJacarandaTree(7.8, -26);
-    this.addGumTree(-7.5, -35);
-
-    // --- ZONE 2: Epping Station Plaza & Pembroke St (z: -56 to -105) ---
-    this.buildEppingStationPlaza();
-    this.addStreetSign(4.5, -104, ['PEMBROKE ST', 'ZEBRA AHEAD'], '#16325b', '#f4b942');
-    this.addJacarandaTree(-7.4, -99);
-    this.addJacarandaTree(7.4, -94);
-
-    // --- ZONE 3: Epping Oval & Devlins Creek Bushland (z: -122 to -192) ---
-    this.buildEppingOvalAndBushland();
-
-    // --- ZONE 4: Norfolk Rd 40 km/h School Zone, Sydney Bus Shelter & Epping Public School ---
-    this.addSchoolZone40Sign(-4.6, -196);
-    this.addSchoolZone40Sign(4.6, -218);
-    this.addStreetSign(-4.6, -218, ['NORFOLK RD', 'EPPING NSW 2121'], '#16325b', '#ffffff');
-    this.buildSydneyBusShelter(6.2, -206);
-    this.addJacarandaTree(-7.5, -206);
-    this.addGumTree(-7.8, -216);
-    this.addJacarandaTree(8.2, -216);
-
-    // --- EPPING PUBLIC SCHOOL GATE & BUILDINGS (z = -255..-275) ---
-    this.buildEppingPublicSchool();
-  }
-
-  private buildHomeAndDad(): void {
-    // Home house facing -Z (down the walk)
-    this.addAussieHouse(0, 9.5, 0xb8523d, 0x8f3c26, -Math.PI / 2);
-
-    // Front porch deck & picket fence
-    const porch = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 0.35, 3.6),
-      new THREE.MeshStandardMaterial({ color: 0xc9b497, roughness: 0.85 })
-    );
-    porch.position.set(0, 0.17, 3.8);
-    porch.receiveShadow = true;
-    this.scene.add(porch);
-
-    // Letterbox "24"
-    const post = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 1.1, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0x475569 })
-    );
-    post.position.set(-4.2, 0.55, -2.2);
-    this.scene.add(post);
-    const box = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.36, 0.42),
-      new THREE.MeshStandardMaterial({ color: 0x1e3a5f })
-    );
-    box.position.set(-4.2, 1.18, -2.2);
-    this.scene.add(box);
-
-    // Dad standing on the front porch waving
-    const dad = new THREE.Group();
-    dad.position.set(2.1, 0.35, 3.1);
-
-    const legs = new THREE.Mesh(
-      new THREE.BoxGeometry(0.56, 0.9, 0.34),
-      new THREE.MeshStandardMaterial({ color: 0x263547 })
-    );
-    legs.position.y = 0.45;
-    dad.add(legs);
-
-    const torso = new THREE.Mesh(
-      new THREE.BoxGeometry(0.68, 0.88, 0.38),
-      new THREE.MeshStandardMaterial({ color: 0x2d7a4f })
-    );
-    torso.position.y = 1.3;
-    torso.castShadow = true;
-    dad.add(torso);
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.28, 14, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf0be96 })
-    );
-    head.position.y = 2.0;
-    head.castShadow = true;
-    dad.add(head);
-
-    const hair = new THREE.Mesh(
-      new THREE.SphereGeometry(0.29, 14, 10, 0, Math.PI * 2, 0, Math.PI * 0.55),
-      new THREE.MeshStandardMaterial({ color: 0x4a3325 })
-    );
-    hair.position.y = 2.04;
-    dad.add(hair);
-
-    // Waving arm
-    this.dadArm.position.set(-0.42, 1.62, 0);
-    const armMesh = new THREE.Mesh(
-      new THREE.BoxGeometry(0.18, 0.65, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0xf0be96 })
-    );
-    armMesh.position.y = 0.25;
-    this.dadArm.add(armMesh);
-    dad.add(this.dadArm);
-
-    this.scene.add(dad);
-    this.addJacarandaTree(-6.8, 5.0);
-    this.addGumTree(7.4, 4.2);
-  }
-
-  private addAussieHouse(
-    x: number,
-    z: number,
-    wallHex: number,
-    roofHex: number,
-    rotY: number
+  public setPlayerTransform(
+    pos: Vec2,
+    heading: number,
+    isMoving: boolean,
+    dt: number
   ): void {
-    const house = new THREE.Group();
-    house.position.set(x, 0, z);
-    house.rotation.y = rotY;
+    this.playerGroup.position.set(pos.x, 0, pos.z);
+    this.playerGroup.rotation.y = heading;
 
-    const wallMat = new THREE.MeshStandardMaterial({ color: wallHex, roughness: 0.82 });
-    const roofMat = new THREE.MeshStandardMaterial({ color: roofHex, roughness: 0.72 });
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xfdfaf2, roughness: 0.6 });
-    const winMat = new THREE.MeshStandardMaterial({ color: 0xaad4f0, roughness: 0.2 });
+    if (isMoving) {
+      this.walkCycle += dt * 11.5;
+      const swing = Math.sin(this.walkCycle) * 0.62;
+      this.leftLeg.rotation.x = swing;
+      this.rightLeg.rotation.x = -swing;
+      this.leftArm.rotation.x = -swing * 0.75;
+      this.rightArm.rotation.x = swing * 0.75;
+      this.backpack.position.y = 1.24 + Math.abs(Math.sin(this.walkCycle)) * 0.05;
+      this.playerGroup.position.y = Math.abs(Math.sin(this.walkCycle)) * 0.07;
 
-    const body = new THREE.Mesh(new THREE.BoxGeometry(9.2, 4.3, 10.6), wallMat);
-    body.position.y = 2.15;
-    body.castShadow = true;
-    body.receiveShadow = true;
-    house.add(body);
-
-    // Hip/pitched Aussie terracotta or Colorbond roof
-    const roof = new THREE.Mesh(new THREE.ConeGeometry(8.2, 3.1, 4), roofMat);
-    roof.rotation.y = Math.PI / 4;
-    roof.position.y = 5.8;
-    roof.castShadow = true;
-    house.add(roof);
-
-    // Windows facing footpath (+X in local space)
-    for (const wz of [-2.8, 2.8]) {
-      const frame = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.5, 1.8), trimMat);
-      frame.position.set(4.62, 2.4, wz);
-      house.add(frame);
-
-      const pane = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.26, 1.54), winMat);
-      pane.position.set(4.64, 2.4, wz);
-      house.add(pane);
+      this.dustCooldown -= dt;
+      if (this.dustCooldown <= 0) {
+        this.dustCooldown = 0.22;
+        this.spawnDustPuff(pos);
+      }
+    } else {
+      this.leftLeg.rotation.x *= 0.82;
+      this.rightLeg.rotation.x *= 0.82;
+      this.leftArm.rotation.x *= 0.82;
+      this.rightArm.rotation.x *= 0.82;
+      this.backpack.position.y = 1.24;
+      this.playerGroup.position.y = 0;
     }
-
-    // Front door
-    const door = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.3, 1.15), trimMat);
-    door.position.set(4.62, 1.15, 0);
-    house.add(door);
-
-    // Concrete driveway beside house
-    const driveway = new THREE.Mesh(
-      new THREE.PlaneGeometry(7.2, 3.2),
-      new THREE.MeshStandardMaterial({ color: 0xc9c3b8, roughness: 0.9 })
-    );
-    driveway.rotation.x = -Math.PI / 2;
-    driveway.position.set(7.4, 0.02, -3.5);
-    house.add(driveway);
-
-    // White picket front fence
-    const fence = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.95, 9.5), trimMat);
-    fence.position.set(6.8, 0.48, 1.6);
-    fence.castShadow = true;
-    house.add(fence);
-
-    this.scene.add(house);
   }
 
-  private addGumTree(x: number, z: number, scale = 1): void {
-    const tree = new THREE.Group();
-    tree.position.set(x, 0, z);
-    tree.scale.setScalar(scale);
+  public update(
+    dt: number,
+    playerPos: Vec2,
+    playerHeading: number,
+    simulateTraffic: boolean
+  ): {
+    vehicles: VehicleTelemetry[];
+    hitByVehicle: boolean;
+    activeCrossingId: string | null;
+  } {
+    this.elapsedSec += dt;
 
-    // Pale smooth-bark Australian eucalyptus trunk
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.24, 0.38, 4.8, 8),
-      new THREE.MeshStandardMaterial({ color: 0xd4cbb8, roughness: 0.9 })
-    );
-    trunk.position.y = 2.4;
-    trunk.castShadow = true;
-    tree.add(trunk);
+    // 1. Update camera & player-tracking shadow frustum
+    this.updateCameraAndSun(playerPos, playerHeading, Math.min(1, dt * 4.5));
 
-    // Sage-eucalyptus canopy puffs
-    const leafMat = new THREE.MeshStandardMaterial({ color: 0x458055, roughness: 0.88 });
-    const puffs = [
-      [0, 5.2, 0, 2.1],
-      [-1.2, 4.6, 0.7, 1.5],
-      [1.2, 4.8, -0.6, 1.6],
-      [0.2, 6.2, 0.4, 1.4],
-    ];
-    for (const [px, py, pz, r] of puffs) {
-      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), leafMat);
-      puff.position.set(px, py, pz);
-      puff.castShadow = true;
-      tree.add(puff);
+    // 2. Animate clouds
+    for (let i = 0; i < this.clouds.length; i += 1) {
+      const c = this.clouds[i];
+      c.position.x += dt * (1.2 + (i % 3) * 0.45);
+      if (c.position.x > 160) c.position.x = -120;
     }
 
-    this.scene.add(tree);
-  }
+    // 3. Animate Sydney Metro train on Epping Station corridor (x = -26)
+    this.trainZ -= dt * 20;
+    if (this.trainZ < -180) this.trainZ = 120;
+    this.metroTrain.position.z = this.trainZ;
 
-  private addJacarandaTree(x: number, z: number, scale = 1): void {
-    const tree = new THREE.Group();
-    tree.position.set(x, 0, z);
-    tree.scale.setScalar(scale);
+    // 4. Animate waving Dad, Teacher, Lollipop Supervisor & circling Magpie
+    this.dadArm.rotation.z = 2.4 + Math.sin(this.elapsedSec * 5.2) * 0.42;
+    this.teacherArm.rotation.z = 2.4 + Math.sin(this.elapsedSec * 5.8 + 1.0) * 0.44;
+    this.lollipopArm.rotation.z = 1.65 + Math.sin(this.elapsedSec * 3.1) * 0.25;
 
-    const trunk = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.22, 0.34, 3.8, 8),
-      new THREE.MeshStandardMaterial({ color: 0x6b5647, roughness: 0.92 })
+    const magAngle = this.elapsedSec * 1.15;
+    this.magpieGroup.position.set(
+      52 + Math.cos(magAngle) * 10.5,
+      6.6 + Math.sin(this.elapsedSec * 2.4) * 1.1,
+      -52 + Math.sin(magAngle) * 13.5
     );
-    trunk.position.y = 1.9;
-    trunk.castShadow = true;
-    tree.add(trunk);
+    this.magpieGroup.rotation.y = -magAngle;
+    const flap = Math.sin(this.elapsedSec * 14) * 0.55;
+    this.magpieLeftWing.rotation.z = flap;
+    this.magpieRightWing.rotation.z = -flap;
 
-    // Vibrant Sydney spring purple jacaranda blossom canopy
-    const purpleA = new THREE.MeshStandardMaterial({ color: 0x8a64d6, roughness: 0.82 });
-    const purpleB = new THREE.MeshStandardMaterial({ color: 0xa482e8, roughness: 0.82 });
-    const puffs: [number, number, number, number, boolean][] = [
-      [0, 4.4, 0, 2.2, true],
-      [-1.4, 3.8, 0.6, 1.6, false],
-      [1.3, 4.0, -0.7, 1.7, false],
-      [0.3, 5.2, 0.5, 1.5, true],
-    ];
-    for (const [px, py, pz, r, alt] of puffs) {
-      const puff = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), alt ? purpleA : purpleB);
-      puff.position.set(px, py, pz);
-      puff.castShadow = true;
-      tree.add(puff);
+    // 5. Sway eucalyptus gum trees
+    for (let i = 0; i < this.swayingGums.length; i += 1) {
+      this.swayingGums[i].rotation.z =
+        Math.sin(this.elapsedSec * 1.3 + i * 0.9) * 0.032;
     }
 
-    // Fallen purple petals carpet on nature strip
-    const petals = new THREE.Mesh(
-      new THREE.CircleGeometry(2.4, 14),
-      new THREE.MeshStandardMaterial({ color: 0x9c7ce0, roughness: 0.95 })
-    );
-    petals.rotation.x = -Math.PI / 2;
-    petals.position.y = 0.012;
-    tree.add(petals);
+    // 6. Wave flags at Epping Public School
+    for (let i = 0; i < this.flagMeshes.length; i += 1) {
+      this.flagMeshes[i].rotation.y =
+        Math.sin(this.elapsedSec * 3.8 + i) * 0.16;
+    }
 
-    this.scene.add(tree);
+    // 7. Flash amber Belisha beacons, NSW 40 km/h wig-wag lights & driveway ute reverse lights
+    const flashOn = Math.sin(this.elapsedSec * 8.5) > 0;
+    for (const m of this.flashingBeacons) {
+      m.emissiveIntensity = flashOn ? 1.5 : 0.2;
+    }
+    for (const m of this.wigWagLeft) {
+      m.emissiveIntensity = flashOn ? 1.7 : 0.1;
+    }
+    for (const m of this.wigWagRight) {
+      m.emissiveIntensity = flashOn ? 0.1 : 1.7;
+    }
+    for (const m of this.reverseLightMats) {
+      m.emissiveIntensity = Math.sin(this.elapsedSec * 10) > 0 ? 1.6 : 0.55;
+    }
+
+    // 8. Pulse golden route guide chevrons sequentially
+    for (const ch of this.routeChevrons) {
+      const wave = 0.45 + 0.55 * Math.sin(this.elapsedSec * 4.2 - ch.phase);
+      const mat = ch.mesh.material as THREE.MeshBasicMaterial;
+      mat.opacity = 0.25 + wave * 0.58;
+    }
+
+    // 9. Animate Quest Beacons
+    for (const b of this.questBeacons) {
+      b.diamond.rotation.y += dt * 2.1;
+      b.diamond.position.y = 2.55 + Math.sin(this.elapsedSec * 3.2 + b.group.position.x) * 0.24;
+      const pulse = 1 + Math.sin(this.elapsedSec * 4.0) * 0.07;
+      b.ring.scale.set(pulse, pulse, 1);
+    }
+
+    // 10. Drift purple Jacaranda petals gently downward
+    const pAttr = this.petalPoints.geometry.getAttribute(
+      'position'
+    ) as THREE.BufferAttribute;
+    for (let i = 0; i < pAttr.count; i += 1) {
+      const bx = this.petalBasePositions[i * 3];
+      const by = this.petalBasePositions[i * 3 + 1];
+      const bz = this.petalBasePositions[i * 3 + 2];
+      let y = by - ((this.elapsedSec * 0.95 + i * 0.37) % 10.5);
+      if (y < 0.2) y += 10.5;
+      pAttr.setXYZ(
+        i,
+        bx + Math.sin(this.elapsedSec * 1.4 + i) * 1.2,
+        y,
+        bz + Math.cos(this.elapsedSec * 1.1 + i * 0.7) * 1.2
+      );
+    }
+    pAttr.needsUpdate = true;
+
+    // 11. Click ripple & dust puffs & confetti
+    this.updateParticles(dt);
+
+    // 12. Check active crossing & update Australian Left-Hand Drive traffic
+    const activeCrossingId = this.findPlayerCrossingApproach(playerPos);
+    let hitByVehicle = false;
+    const telemetry: VehicleTelemetry[] = [];
+
+    for (const v of this.vehicles) {
+      if (simulateTraffic) {
+        this.stepVehicle(v, dt, activeCrossingId);
+      }
+
+      // Collision check ONLY when player is actively walking on an open roadway hazard box
+      if (simulateTraffic && v.currentSpeed > 1.2) {
+        const dx = Math.abs(playerPos.x - v.x);
+        const dz = Math.abs(playerPos.z - v.z);
+        const hitX = v.lane.axis === 'NS' ? v.halfWidth + 0.42 : v.halfLen + 0.35;
+        const hitZ = v.lane.axis === 'NS' ? v.halfLen + 0.35 : v.halfWidth + 0.42;
+        if (dx < hitX && dz < hitZ) {
+          hitByVehicle = true;
+        }
+      }
+
+      telemetry.push({
+        id: v.id,
+        x: v.x,
+        z: v.z,
+        heading: v.heading,
+        isBus: v.isBus,
+        braking: v.braking,
+        speed: v.currentSpeed
+      });
+    }
+
+    this.renderer.render(this.scene, this.camera);
+    return { vehicles: telemetry, hitByVehicle, activeCrossingId };
   }
 
-  private buildEppingStationPlaza(): void {
-    // Wider paved plaza at Epping Station
-    const plaza = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, 34),
-      new THREE.MeshStandardMaterial({ color: 0xcfc8ba, roughness: 0.85 })
+  private findPlayerCrossingApproach(pos: Vec2): string | null {
+    for (const c of CROSSINGS) {
+      const b = c.approachBox;
+      if (pos.x >= b.minX && pos.x <= b.maxX && pos.z >= b.minZ && pos.z <= b.maxZ) {
+        return c.id;
+      }
+    }
+    return null;
+  }
+
+  private stepVehicle(v: SimVehicle, dt: number, activeCrossingId: string | null): void {
+    const lane = v.lane;
+    let shouldYield = false;
+
+    // Zebra & Supervised School Crossings: smoothly decelerate & come to a COMPLETE STOP before stop line!
+    if (
+      lane.yieldCrossingId &&
+      lane.stopLineCoord !== undefined &&
+      activeCrossingId === lane.yieldCrossingId
+    ) {
+      const distToStop = (lane.stopLineCoord - v.posCoord) * lane.direction;
+      if (distToStop > -1.0 && distToStop < 16.5) {
+        shouldYield = true;
+      }
+    }
+
+    // Avoid bunching into the car ahead in the same lane
+    for (const other of this.vehicles) {
+      if (other === v || other.lane.id !== lane.id) continue;
+      const gap = (other.posCoord - v.posCoord) * lane.direction;
+      if (gap > 0 && gap < v.halfLen + other.halfLen + 3.4) {
+        shouldYield = true;
+      }
+    }
+
+    const targetSpeed = shouldYield ? 0 : lane.speed;
+    const accel = shouldYield ? 12.5 : 5.5;
+    if (v.currentSpeed > targetSpeed) {
+      v.currentSpeed = Math.max(targetSpeed, v.currentSpeed - accel * dt);
+    } else {
+      v.currentSpeed = Math.min(targetSpeed, v.currentSpeed + accel * dt);
+    }
+
+    v.braking = shouldYield || v.currentSpeed < lane.speed * 0.55;
+    for (const bl of v.brakeLights) {
+      const mat = bl.material as THREE.MeshStandardMaterial;
+      mat.emissiveIntensity = v.braking ? 2.2 : 0.25;
+      mat.color.set(v.braking ? '#ff2a2a' : '#7f1d1d');
+    }
+
+    v.posCoord += lane.direction * v.currentSpeed * dt;
+
+    // Loop smoothly at lane ends
+    if (lane.direction === 1 && v.posCoord > lane.endCoord) {
+      v.posCoord = lane.startCoord;
+    } else if (lane.direction === -1 && v.posCoord < lane.endCoord) {
+      v.posCoord = lane.startCoord;
+    }
+
+    if (lane.axis === 'NS') {
+      v.x = lane.fixedCoord;
+      v.z = v.posCoord;
+    } else {
+      v.x = v.posCoord;
+      v.z = lane.fixedCoord;
+    }
+    v.mesh.position.set(v.x, 0, v.z);
+
+    // Spin wheels proportionally
+    const spin = v.currentSpeed * dt * 2.2;
+    for (const w of v.wheels) {
+      w.rotation.x += spin;
+    }
+  }
+
+  private updateCameraAndSun(playerPos: Vec2, heading: number, lerpAlpha: number): void {
+    // Subtle directional lead so upcoming corners & crossings stay clearly framed
+    const leadX = Math.sin(heading) * 3.0;
+    const leadZ = Math.cos(heading) * 3.0;
+    const desiredTarget = new THREE.Vector3(playerPos.x + leadX, 0.8, playerPos.z + leadZ);
+    this.cameraTarget.lerp(desiredTarget, lerpAlpha);
+
+    // Clean warm quarter-view angle (South-East looking North-West so all turns are crystal clear!)
+    const offset = new THREE.Vector3(16.5, 21.5, 20.5).multiplyScalar(this.cameraZoom);
+    this.camera.position.copy(this.cameraTarget).add(offset);
+    this.camera.lookAt(this.cameraTarget);
+
+    // Player-tracking 2048x2048 directional shadow frustum so shadows NEVER disappear!
+    this.sun.position.set(playerPos.x + 28, 44, playerPos.z + 22);
+    this.sun.target.position.set(playerPos.x, 0, playerPos.z);
+    this.sun.target.updateMatrixWorld();
+  }
+
+  private spawnDustPuff(pos: Vec2): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#f5efe2',
+      transparent: true,
+      opacity: 0.55
+    });
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), mat);
+    mesh.position.set(
+      pos.x + (Math.random() - 0.5) * 0.25,
+      0.16,
+      pos.z + (Math.random() - 0.5) * 0.25
     );
-    plaza.rotation.x = -Math.PI / 2;
-    plaza.position.set(-4, 0.008, -75);
-    plaza.receiveShadow = true;
-    this.scene.add(plaza);
-
-    // Epping Station building on left side (x = -14, z = -75)
-    const station = new THREE.Group();
-    station.position.set(-14.5, 0, -75);
-
-    const hall = new THREE.Mesh(
-      new THREE.BoxGeometry(8.5, 5.8, 22),
-      new THREE.MeshStandardMaterial({ color: 0xe6e1d8, roughness: 0.65 })
-    );
-    hall.position.y = 2.9;
-    hall.castShadow = true;
-    station.add(hall);
-
-    // Sydney Metro teal roof fascia + T9 orange accent
-    const tealBand = new THREE.Mesh(
-      new THREE.BoxGeometry(9.0, 0.95, 22.4),
-      new THREE.MeshStandardMaterial({ color: 0x008b8b, roughness: 0.4 })
-    );
-    tealBand.position.y = 5.65;
-    station.add(tealBand);
-
-    const orangeBand = new THREE.Mesh(
-      new THREE.BoxGeometry(9.1, 0.35, 22.5),
-      new THREE.MeshStandardMaterial({ color: 0xe67e22, roughness: 0.4 })
-    );
-    orangeBand.position.y = 5.0;
-    station.add(orangeBand);
-
-    // Station Name Banner
-    const signTex = this.makeSignTexture(
-      ['EPPING STATION', 'Sydney Metro • T9 Northern Line'],
-      '#007c80',
-      '#ffffff',
-      '#f4b942',
-      640,
-      192
-    );
-    const signBoard = new THREE.Mesh(
-      new THREE.BoxGeometry(0.2, 2.1, 9.6),
-      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.35 })
-    );
-    signBoard.position.set(4.4, 3.8, 0);
-    station.add(signBoard);
-
-    this.scene.add(station);
-
-    // Overhead Station Footbridge arch spanning further left/above
-    const bridge = new THREE.Mesh(
-      new THREE.BoxGeometry(10, 1.4, 3.4),
-      new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5 })
-    );
-    bridge.position.set(-19, 7.2, -75);
-    this.scene.add(bridge);
-
-    // Local Epping Corner Shops on right side (x = +13.5)
-    const shopColours = [
-      { wall: 0xf4e4cc, awning: 0x245d8f, name: 'EPPING BAKERY' },
-      { wall: 0xead7c3, awning: 0x2d7a4f, name: 'OXFORD NEWSAGENT' },
-      { wall: 0xf3dfd0, awning: 0xc94a38, name: 'JACARANDA CAFE' },
-    ];
-    shopColours.forEach((shop, idx) => {
-      const sz = -64 - idx * 12;
-      const g = new THREE.Group();
-      g.position.set(13.8, 0, sz);
-
-      const bldg = new THREE.Mesh(
-        new THREE.BoxGeometry(8.2, 5.2, 10.2),
-        new THREE.MeshStandardMaterial({ color: shop.wall, roughness: 0.78 })
-      );
-      bldg.position.y = 2.6;
-      bldg.castShadow = true;
-      g.add(bldg);
-
-      const awning = new THREE.Mesh(
-        new THREE.BoxGeometry(3.2, 0.3, 10.4),
-        new THREE.MeshStandardMaterial({ color: shop.awning, roughness: 0.55 })
-      );
-      awning.position.set(-5.2, 3.2, 0);
-      awning.rotation.z = 0.14;
-      awning.castShadow = true;
-      g.add(awning);
-
-      const shopTex = this.makeSignTexture([shop.name], '#16325b', '#ffffff', '#f4b942', 384, 96);
-      const fascia = new THREE.Mesh(
-        new THREE.BoxGeometry(0.15, 0.9, 6.2),
-        new THREE.MeshStandardMaterial({ map: shopTex })
-      );
-      fascia.position.set(-4.15, 4.15, 0);
-      g.add(fascia);
-
-      this.scene.add(g);
+    this.scene.add(mesh);
+    this.dustPuffs.push({
+      mesh,
+      age: 0,
+      maxAge: 0.45,
+      vx: (Math.random() - 0.5) * 0.6,
+      vy: 0.7 + Math.random() * 0.4,
+      vz: (Math.random() - 0.5) * 0.6
     });
   }
 
-  private buildEppingOvalAndBushland(): void {
-    // Left Side: Epping Oval bright green sports field
-    const oval = new THREE.Mesh(
-      new THREE.CircleGeometry(28, 32),
-      new THREE.MeshStandardMaterial({ color: 0x5ca946, roughness: 0.9 })
-    );
-    oval.rotation.x = -Math.PI / 2;
-    oval.position.set(-34, 0.01, -156);
-    oval.receiveShadow = true;
-    this.scene.add(oval);
-
-    const boundaryRing = new THREE.Mesh(
-      new THREE.RingGeometry(24.5, 25.1, 36),
-      new THREE.MeshBasicMaterial({ color: 0xffffff })
-    );
-    boundaryRing.rotation.x = -Math.PI / 2;
-    boundaryRing.position.set(-34, 0.02, -156);
-    this.scene.add(boundaryRing);
-
-    this.addStreetSign(-5.2, -132, ['EPPING OVAL', 'COMMUNITY PARK'], '#2d7a4f', '#ffffff');
-
-    // Park benches along oval edge
-    for (const bz of [-139, -162]) {
-      this.addParkBench(-5.5, bz);
+  private updateParticles(dt: number): void {
+    // Click ripple
+    if (this.clickMarkerAge < 0.7) {
+      this.clickMarkerAge += dt;
+      const t = this.clickMarkerAge / 0.7;
+      const scale = 0.6 + t * 1.4;
+      this.clickMarker.scale.set(scale, scale, 1);
+      (this.clickMarker.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
+    } else {
+      (this.clickMarker.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
-    // Right Side: Devlins Creek Bushland — dense tall eucalyptus gums, sandstone boulders, native tussocks
-    this.addStreetSign(5.4, -166, ['DEVLINS CREEK', 'BUSHLAND WALK'], '#2d7a4f', '#f4b942');
+    // Walking dust puffs
+    for (let i = this.dustPuffs.length - 1; i >= 0; i -= 1) {
+      const p = this.dustPuffs[i];
+      p.age += dt;
+      if (p.age >= p.maxAge) {
+        this.scene.remove(p.mesh);
+        this.dustPuffs.splice(i, 1);
+        continue;
+      }
+      const t = p.age / p.maxAge;
+      p.mesh.position.x += p.vx * dt;
+      p.mesh.position.y += p.vy * dt;
+      p.mesh.position.z += p.vz * dt;
+      p.mesh.scale.setScalar(1 + t * 1.5);
+      (p.mesh.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.5;
+    }
 
-    const rockMat = new THREE.MeshStandardMaterial({ color: 0xb99d79, roughness: 0.92 });
-    const tussockMat = new THREE.MeshStandardMaterial({ color: 0x628c3d, roughness: 0.95 });
+    // Victory confetti
+    if (this.confettiActive) {
+      for (const c of this.confetti) {
+        c.vy -= 9.5 * dt;
+        c.mesh.position.x += c.vx * dt;
+        c.mesh.position.y += c.vy * dt;
+        c.mesh.position.z += c.vz * dt;
+        c.mesh.rotation.x += c.rx * dt;
+        c.mesh.rotation.y += c.ry * dt;
+        if (c.mesh.position.y < 0.15) {
+          c.mesh.position.y = 0.15;
+          c.vx *= 0.85;
+          c.vz *= 0.85;
+          c.vy = 0;
+        }
+      }
+    }
+  }
 
-    for (let z = -126; z >= -190; z -= 8) {
-      this.addGumTree(8.5 + (Math.abs(z) % 5), z, 1.15);
-      this.addGumTree(15.5, z - 3, 1.3);
-      if (z % 16 === 0) {
-        this.addGumTree(-8.2, z, 1.05);
+  // ==================== WORLD CONSTRUCTION ====================
+
+  private buildSkyDome(): void {
+    const skyGeo = new THREE.SphereGeometry(290, 32, 20);
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      uniforms: {
+        topColor: { value: new THREE.Color('#1d6fd8') },
+        midColor: { value: new THREE.Color('#77c3fb') },
+        horizonColor: { value: new THREE.Color('#fff1d6') }
+      },
+      vertexShader: `
+        varying vec3 vWorldPos;
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vWorldPos = wp.xyz;
+          gl_Position = projectionMatrix * viewMatrix * wp;
+        }
+      `,
+      fragmentShader: `
+        uniform vec3 topColor;
+        uniform vec3 midColor;
+        uniform vec3 horizonColor;
+        varying vec3 vWorldPos;
+        void main() {
+          float h = clamp(normalize(vWorldPos).y, 0.0, 1.0);
+          vec3 col = mix(horizonColor, midColor, smoothstep(0.0, 0.24, h));
+          col = mix(col, topColor, smoothstep(0.24, 0.82, h));
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `
+    });
+    this.scene.add(new THREE.Mesh(skyGeo, skyMat));
+  }
+
+  private buildClouds(): void {
+    const cloudMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      roughness: 0.95,
+      emissive: '#f8fafc',
+      emissiveIntensity: 0.22
+    });
+    const positions: [number, number, number, number][] = [
+      [-60, 48, 40, 1.2],
+      [20, 54, 15, 1.5],
+      [85, 50, -35, 1.3],
+      [-25, 52, -95, 1.4],
+      [60, 56, -145, 1.2],
+      [115, 49, 65, 1.1]
+    ];
+
+    for (const [cx, cy, cz, scale] of positions) {
+      const grp = new THREE.Group();
+      const puffs: [number, number, number, number][] = [
+        [0, 0, 0, 4.4],
+        [-3.8, -0.5, 0.4, 3.3],
+        [4.0, -0.4, -0.3, 3.6],
+        [1.4, 1.4, 0.2, 3.1]
+      ];
+      for (const [px, py, pz, r] of puffs) {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(r, 12, 10), cloudMat);
+        m.position.set(px, py, pz);
+        grp.add(m);
+      }
+      grp.position.set(cx, cy, cz);
+      grp.scale.setScalar(scale);
+      this.scene.add(grp);
+      this.clouds.push(grp);
+    }
+  }
+
+  private buildTerrainAndStreets(): void {
+    // Lush Sydney suburban grass ground plane
+    const grassTex = createGrassTexture(44, 54, 'suburb');
+    const ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(340, 380),
+      new THREE.MeshStandardMaterial({ map: grassTex, roughness: 0.96 })
+    );
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.set(30, -0.02, -40);
+    ground.receiveShadow = true;
+    this.scene.add(ground);
+
+    // Asphalt roadways with procedural PBR maps & lane markings
+    for (const seg of ROAD_SEGMENTS) {
+      const isNS = seg.orientation === 'NS';
+      const w = isNS ? seg.width : seg.length;
+      const d = isNS ? seg.length : seg.width;
+      const tex = createAsphaltTextures(1, Math.max(2, Math.round(seg.length / 8)), seg.hasLaneLines);
+      const roadMat = new THREE.MeshStandardMaterial({
+        map: tex.map,
+        bumpMap: tex.bumpMap,
+        bumpScale: 0.04,
+        roughness: 0.88
+      });
+      const mesh = new THREE.Mesh(new THREE.PlaneGeometry(seg.width, seg.length), roadMat);
+      mesh.rotation.x = -Math.PI / 2;
+      if (!isNS) {
+        mesh.rotation.z = Math.PI / 2;
+      }
+      mesh.position.set(seg.x, 0.02, seg.z);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+
+      // Subtle concrete kerb borders
+      const kerbMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.85 });
+      if (isNS) {
+        const kL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 0.14, d), kerbMat);
+        kL.position.set(seg.x - w / 2 - 0.14, 0.05, seg.z);
+        kL.receiveShadow = true;
+        this.scene.add(kL);
+        const kR = kL.clone();
+        kR.position.x = seg.x + w / 2 + 0.14;
+        this.scene.add(kR);
+      } else {
+        const kN = new THREE.Mesh(new THREE.BoxGeometry(w, 0.14, 0.28), kerbMat);
+        kN.position.set(seg.x, 0.05, seg.z - d / 2 - 0.14);
+        kN.receiveShadow = true;
+        this.scene.add(kN);
+        const kS = kN.clone();
+        kS.position.z = seg.z + d / 2 + 0.14;
+        this.scene.add(kS);
+      }
+    }
+
+    // Concrete paved footpaths (matching WALK_CORRIDORS with crisp slabs)
+    const addFootpath = (x: number, z: number, w: number, d: number): void => {
+      const fpTex = createFootpathTextures(Math.max(1, w / 4), Math.max(1, d / 4));
+      const mesh = new THREE.Mesh(
+        new THREE.BoxGeometry(w, 0.09, d),
+        new THREE.MeshStandardMaterial({
+          map: fpTex.map,
+          bumpMap: fpTex.bumpMap,
+          bumpScale: 0.03,
+          roughness: 0.86
+        })
+      );
+      mesh.position.set(x, 0.035, z);
+      mesh.receiveShadow = true;
+      this.scene.add(mesh);
+    };
+
+    // Home garden path
+    addFootpath(68, 66.5, 3.6, 8.6);
+    // Leg 1: Oxford St south footpath (broken cleanly across unmarked side-street x=20..28)
+    addFootpath(49.2, 62, 42.4, 4.0);
+    addFootpath(8.8, 62, 22.4, 4.0);
+    // Leg 2a: Pembroke St northbound footpath (broken cleanly across zebra road z=15.8..24.2)
+    addFootpath(0, 44.1, 4.2, 39.8);
+    addFootpath(0, -4.3, 4.2, 40.2);
+    // Leg 2b: Pembroke St eastbound Jacaranda footpath
+    addFootpath(26, -22, 56.4, 4.2);
+    // Leg 3 & 4a: Epping Oval & Norfolk Rd east footpath
+    addFootpath(52, -83, 4.4, 126);
+    // Leg 4c: Epping Public School west footpath & gate courtyard
+    addFootpath(34.5, -136, 9.2, 16);
+  }
+
+  private buildCrossings(): void {
+    const stripeMat = new THREE.MeshStandardMaterial({
+      color: '#f8fafc',
+      roughness: 0.65
+    });
+
+    // 1. Pembroke St Zebra Crossing (z = 20, road runs EW, pedestrian walks NS)
+    for (let i = -3; i <= 3; i += 1) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.025, 7.6), stripeMat);
+      stripe.position.set(i * 0.72, 0.035, 20);
+      stripe.receiveShadow = true;
+      this.scene.add(stripe);
+    }
+    // Stop lines for Pembroke St East-West cars
+    const stopEW = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.025, 4.0), stripeMat);
+    stopEW.position.set(-4.8, 0.035, 18.0);
+    this.scene.add(stopEW);
+    const stopEW2 = stopEW.clone();
+    stopEW2.position.set(4.8, 0.035, 22.0);
+    this.scene.add(stopEW2);
+
+    // Belisha flashing amber beacons on striped black-and-white poles
+    this.addBelishaBeacon(-2.9, 24.7);
+    this.addBelishaBeacon(2.9, 15.3);
+
+    // Painted "LOOK RIGHT" & "LOOK LEFT" markings on Pembroke St Zebra approaches
+    const lookRightTex = createRoadLookTextTexture('LOOK RIGHT');
+    const lookRightMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.05),
+      new THREE.MeshBasicMaterial({ map: lookRightTex, transparent: true })
+    );
+    lookRightMesh.rotation.x = -Math.PI / 2;
+    lookRightMesh.position.set(0, 0.088, 25.1);
+    this.scene.add(lookRightMesh);
+
+    const lookLeftTex = createRoadLookTextTexture('LOOK LEFT');
+    const lookLeftMesh = new THREE.Mesh(
+      new THREE.PlaneGeometry(3.4, 1.05),
+      new THREE.MeshBasicMaterial({ map: lookLeftTex, transparent: true })
+    );
+    lookLeftMesh.rotation.x = -Math.PI / 2;
+    lookLeftMesh.rotation.z = Math.PI;
+    lookLeftMesh.position.set(0, 0.088, 14.9);
+    this.scene.add(lookLeftMesh);
+
+    // 2. Norfolk Rd Supervised School Zebra Crossing (z = -136, road runs NS, pedestrian walks EW)
+    for (let i = -3; i <= 3; i += 1) {
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(9.2, 0.025, 0.56), stripeMat);
+      stripe.position.set(44, 0.035, -136 + i * 0.78);
+      stripe.receiveShadow = true;
+      this.scene.add(stripe);
+    }
+    // Stop lines for Norfolk Rd North-South cars
+    const stopNS = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.025, 0.45), stripeMat);
+    stopNS.position.set(41.5, 0.035, -130.5);
+    this.scene.add(stopNS);
+    const stopNS2 = stopNS.clone();
+    stopNS2.position.set(46.5, 0.035, -141.5);
+    this.scene.add(stopNS2);
+
+    // Red-and-white NSW Children's Crossing flag posts
+    this.addChildCrossingPost(49.5, -132.5);
+    this.addChildCrossingPost(38.5, -139.5);
+    this.addBelishaBeacon(49.5, -139.5);
+    this.addBelishaBeacon(38.5, -132.5);
+  }
+
+  private addBelishaBeacon(x: number, z: number): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    for (let i = 0; i < 8; i += 1) {
+      const seg = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.11, 0.11, 0.4, 10),
+        new THREE.MeshStandardMaterial({ color: i % 2 === 0 ? '#111827' : '#f8fafc' })
+      );
+      seg.position.y = 0.2 + i * 0.4;
+      seg.castShadow = true;
+      grp.add(seg);
+    }
+    const globeMat = new THREE.MeshStandardMaterial({
+      color: '#fbbf24',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.2,
+      roughness: 0.2
+    });
+    this.flashingBeacons.push(globeMat);
+    const globe = new THREE.Mesh(new THREE.SphereGeometry(0.32, 14, 12), globeMat);
+    globe.position.y = 3.52;
+    grp.add(globe);
+    this.scene.add(grp);
+  }
+
+  private addChildCrossingPost(x: number, z: number): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.08, 2.8, 10),
+      new THREE.MeshStandardMaterial({ color: '#dc2626' })
+    );
+    pole.position.y = 1.4;
+    pole.castShadow = true;
+    grp.add(pole);
+
+    const flag = new THREE.Mesh(
+      new THREE.BoxGeometry(0.85, 0.55, 0.06),
+      new THREE.MeshStandardMaterial({ color: '#f97316', emissive: '#c2410c', emissiveIntensity: 0.25 })
+    );
+    flag.position.set(0.45, 2.45, 0);
+    grp.add(flag);
+    this.scene.add(grp);
+  }
+
+  private buildRouteChevrons(): void {
+    // Build triangular golden footpath chevrons spaced every 6.5m along ROUTE_WAYPOINTS
+    const shape = new THREE.Shape();
+    shape.moveTo(0, 0.52);
+    shape.lineTo(0.46, -0.25);
+    shape.lineTo(0.22, -0.25);
+    shape.lineTo(0, 0.14);
+    shape.lineTo(-0.22, -0.25);
+    shape.lineTo(-0.46, -0.25);
+    shape.closePath();
+
+    const geo = new THREE.ShapeGeometry(shape);
+    geo.rotateX(-Math.PI / 2);
+
+    let phaseCounter = 0;
+    for (let i = 0; i < ROUTE_WAYPOINTS.length - 1; i += 1) {
+      const a = ROUTE_WAYPOINTS[i];
+      const b = ROUTE_WAYPOINTS[i + 1];
+      const dx = b.x - a.x;
+      const dz = b.z - a.z;
+      const dist = Math.hypot(dx, dz);
+      const steps = Math.max(1, Math.floor(dist / 6.5));
+      const angle = Math.atan2(dx, -dz);
+
+      for (let s = 1; s <= steps; s += 1) {
+        const t = s / (steps + 0.5);
+        const px = a.x + dx * t;
+        const pz = a.z + dz * t;
+        const mat = new THREE.MeshBasicMaterial({
+          color: '#facc15',
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(px, 0.095, pz);
+        m.rotation.y = -angle;
+        this.scene.add(m);
+        this.routeChevrons.push({ mesh: m, phase: phaseCounter * 0.45 });
+        phaseCounter += 1;
+      }
+    }
+  }
+
+  private buildFederationHouse(x: number, z: number, rotY: number, isHome = false): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    grp.rotation.y = rotY;
+
+    const brick = createBrickTextures(2.5, 1.5, 'federation');
+    const roofTex = createTerracottaRoofTextures(3, 2);
+
+    const wall = new THREE.Mesh(
+      new THREE.BoxGeometry(10.5, 4.4, 8.2),
+      new THREE.MeshStandardMaterial({
+        map: brick.map,
+        bumpMap: brick.bumpMap,
+        bumpScale: 0.05,
+        roughness: 0.85
+      })
+    );
+    wall.position.y = 2.2;
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    grp.add(wall);
+
+    // Pitched terracotta tiled hip roof
+    const roof = new THREE.Mesh(
+      new THREE.ConeGeometry(8.1, 3.1, 4),
+      new THREE.MeshStandardMaterial({
+        map: roofTex.map,
+        bumpMap: roofTex.bumpMap,
+        bumpScale: 0.07,
+        roughness: 0.78
+      })
+    );
+    roof.rotation.y = Math.PI / 4;
+    roof.position.y = 5.9;
+    roof.castShadow = true;
+    grp.add(roof);
+
+    // Brick chimney
+    const chimney = new THREE.Mesh(
+      new THREE.BoxGeometry(0.95, 2.2, 0.95),
+      new THREE.MeshStandardMaterial({ map: brick.map, roughness: 0.85 })
+    );
+    chimney.position.set(-2.6, 6.2, -1.2);
+    chimney.castShadow = true;
+    grp.add(chimney);
+
+    // Timber front verandah (faces -Z in local space when rotY=0)
+    const deck = new THREE.Mesh(
+      new THREE.BoxGeometry(10.2, 0.35, 2.5),
+      new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.82 })
+    );
+    deck.position.set(0, 0.18, -5.2);
+    deck.receiveShadow = true;
+    grp.add(deck);
+
+    const awning = new THREE.Mesh(
+      new THREE.BoxGeometry(10.6, 0.22, 2.8),
+      new THREE.MeshStandardMaterial({ color: '#b4532a', roughness: 0.75 })
+    );
+    awning.position.set(0, 3.35, -5.3);
+    awning.rotation.x = 0.18;
+    awning.castShadow = true;
+    grp.add(awning);
+
+    const postMat = new THREE.MeshStandardMaterial({ color: '#fefce8', roughness: 0.7 });
+    for (const px of [-4.6, -1.6, 1.6, 4.6]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 3.1, 0.18), postMat);
+      post.position.set(px, 1.75, -6.3);
+      post.castShadow = true;
+      grp.add(post);
+    }
+
+    // Front door & glowing warm Sydney morning windows
+    const door = new THREE.Mesh(
+      new THREE.BoxGeometry(1.3, 2.35, 0.16),
+      new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.65 })
+    );
+    door.position.set(0, 1.38, -4.12);
+    grp.add(door);
+
+    const winMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#fde68a',
+      emissiveIntensity: 0.35,
+      roughness: 0.2
+    });
+    for (const wx of [-3.1, 3.1]) {
+      const win = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.45, 0.16), winMat);
+      win.position.set(wx, 2.25, -4.12);
+      grp.add(win);
+    }
+
+    if (isHome) {
+      // White timber picket fence + classic red brick letterbox
+      const fenceMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.72 });
+      for (let fx = -6.2; fx <= 6.2; fx += 0.65) {
+        if (Math.abs(fx) < 1.9) continue; // Garden gate opening
+        const picket = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.15, 0.12), fenceMat);
+        picket.position.set(fx, 0.58, -9.8);
+        picket.castShadow = true;
+        grp.add(picket);
+      }
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(4.5, 0.12, 0.14), fenceMat);
+      rail.position.set(-4.1, 0.75, -9.8);
+      grp.add(rail);
+      const rail2 = rail.clone();
+      rail2.position.x = 4.1;
+      grp.add(rail2);
+
+      // Brick letterbox
+      const box = new THREE.Mesh(
+        new THREE.BoxGeometry(0.65, 1.25, 0.55),
+        new THREE.MeshStandardMaterial({ map: brick.map, roughness: 0.85 })
+      );
+      box.position.set(2.5, 0.62, -9.7);
+      box.castShadow = true;
+      grp.add(box);
+    }
+
+    this.scene.add(grp);
+  }
+
+  private buildHomeAndOxfordResidential(): THREE.Group {
+    // 1. Player's Home at South-East (68, 76.2) facing North toward Oxford St
+    this.buildFederationHouse(68, 76.2, 0, true);
+
+    // Home garden gum tree & blooming Jacaranda
+    this.addJacarandaTree(60.5, 70.5, 1.05);
+    this.addEucalyptusTree(76.2, 71.0, 1.15);
+
+    // 3D Dad waving warmly on the verandah!
+    const dad = this.buildFriendlyAdult('#0f766e', '#1e293b', '#fed7aa', false);
+    dad.group.position.set(66.2, 0.35, 70.8);
+    dad.group.rotation.y = Math.PI; // Facing North toward player & street
+    this.scene.add(dad.group);
+
+    // Neighbouring Oxford St Federation houses (South & North sides)
+    this.buildFederationHouse(52, 76.2, 0, false);
+    this.buildFederationHouse(36.5, 76.2, 0, false);
+    this.buildFederationHouse(62, 43.5, Math.PI, false);
+    this.buildFederationHouse(45, 43.5, Math.PI, false);
+
+    // Driveway + parked red Ute with flashing WHITE reverse lights at (52, 68.5)
+    const drive = new THREE.Mesh(
+      new THREE.BoxGeometry(4.2, 0.07, 9.0),
+      new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.9 })
+    );
+    drive.position.set(52, 0.03, 68.5);
+    drive.receiveShadow = true;
+    this.scene.add(drive);
+
+    const ute = this.buildStaticReversingUte();
+    ute.position.set(52, 0, 68.4);
+    this.scene.add(ute);
+
+    // Street trees along Oxford St East
+    this.addJacarandaTree(44, 66.2, 0.95);
+    this.addEucalyptusTree(31.5, 66.8, 0.95);
+    this.addJacarandaTree(57, 49.2, 0.9);
+    this.addEucalyptusTree(35, 49.2, 1.0);
+
+    return dad.rightArm;
+  }
+
+  private buildStaticReversingUte(): THREE.Group {
+    const grp = new THREE.Group();
+    const bodyMat = new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.45 });
+    const trayMat = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.7 });
+    const glassMat = new THREE.MeshStandardMaterial({ color: '#93c5fd', roughness: 0.2, metalness: 0.3 });
+
+    // Lower body
+    const base = new THREE.Mesh(new THREE.BoxGeometry(2.1, 0.85, 4.4), bodyMat);
+    base.position.y = 0.72;
+    base.castShadow = true;
+    grp.add(base);
+
+    // Front cab (facing South into house, rear tailgate faces North toward Oxford St footpath!)
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.75, 1.8), bodyMat);
+    cab.position.set(0, 1.48, 0.7);
+    cab.castShadow = true;
+    grp.add(cab);
+
+    const win = new THREE.Mesh(new THREE.BoxGeometry(1.94, 0.52, 1.45), glassMat);
+    win.position.set(0, 1.5, 0.7);
+    grp.add(win);
+
+    // Rear open tray facing North (-Z)
+    const tray = new THREE.Mesh(new THREE.BoxGeometry(1.85, 0.35, 1.85), trayMat);
+    tray.position.set(0, 1.12, -1.15);
+    grp.add(tray);
+
+    // Bright flashing WHITE reverse lights on North tailgate!
+    const revMat = new THREE.MeshStandardMaterial({
+      color: '#ffffff',
+      emissive: '#fef9c3',
+      emissiveIntensity: 1.5
+    });
+    this.reverseLightMats.push(revMat);
+    for (const rx of [-0.72, 0.72]) {
+      const rev = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.22, 0.1), revMat);
+      rev.position.set(rx, 0.85, -2.22);
+      grp.add(rev);
+    }
+
+    // Wheels
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.8 });
+    for (const wx of [-1.02, 1.02]) {
+      for (const wz of [-1.35, 1.35]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.42, 0.28, 14), wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.42, wz);
+        grp.add(w);
+      }
+    }
+    return grp;
+  }
+
+  private buildOxfordShopsAndLibrary(): void {
+    // North side of Oxford St: Epping Library & Community Centre + Oxford St Bakery & Cafe
+    const shopRow = [
+      {
+        x: 13,
+        z: 45.2,
+        w: 11.5,
+        h: 5.4,
+        wallColor: '#e7dfd3',
+        awningColor: '#0284c7',
+        title: 'EPPING LIBRARY',
+        sub: '& COMMUNITY CENTRE'
+      },
+      {
+        x: 2.5,
+        z: 45.2,
+        w: 8.8,
+        h: 4.8,
+        wallColor: '#fde68a',
+        awningColor: '#e11d48',
+        title: 'OXFORD ST BAKERY',
+        sub: 'FRESH PIES & COFFEE'
+      },
+      {
+        x: 10.5,
+        z: 70.6,
+        w: 11.0,
+        h: 4.8,
+        wallColor: '#e0f2fe',
+        awningColor: '#16a34a',
+        title: 'EPPING TOWN SHOPS',
+        sub: 'OXFORD ST NSW 2121'
+      }
+    ];
+
+    for (const s of shopRow) {
+      const grp = new THREE.Group();
+      grp.position.set(s.x, 0, s.z);
+      const facingNorth = s.z > 62;
+      const frontDir = facingNorth ? -1 : 1;
+
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(s.w, s.h, 7.2),
+        new THREE.MeshStandardMaterial({ color: s.wallColor, roughness: 0.82 })
+      );
+      body.position.y = s.h / 2;
+      body.castShadow = true;
+      body.receiveShadow = true;
+      grp.add(body);
+
+      // Colourful striped awning
+      for (let i = 0; i < 7; i += 1) {
+        const segW = s.w / 7;
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(segW, 0.16, 2.2),
+          new THREE.MeshStandardMaterial({
+            color: i % 2 === 0 ? s.awningColor : '#ffffff',
+            roughness: 0.65
+          })
+        );
+        stripe.position.set(-s.w / 2 + segW * (i + 0.5), 3.1, frontDir * 4.5);
+        stripe.rotation.x = frontDir * 0.22;
+        stripe.castShadow = true;
+        grp.add(stripe);
       }
 
-      // Sandstone boulder
-      const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.95, 0), rockMat);
-      rock.scale.set(1.4, 0.7, 1.1);
-      rock.position.set(6.2 + (Math.abs(z) % 3) * 0.6, 0.35, z + 2);
-      rock.castShadow = true;
-      this.scene.add(rock);
+      // High-DPI storefront sign
+      const signTex = createSignTexture({
+        title: s.title,
+        subtitle: s.sub,
+        bg: '#0f172a',
+        fg: '#f8fafc',
+        accent: s.awningColor,
+        border: '#facc15'
+      });
+      const sign = new THREE.Mesh(
+        new THREE.PlaneGeometry(s.w * 0.84, 1.45),
+        new THREE.MeshBasicMaterial({ map: signTex })
+      );
+      sign.position.set(0, s.h - 0.9, frontDir * 3.65);
+      if (facingNorth) sign.rotation.y = Math.PI;
+      grp.add(sign);
 
-      // Native long grass tufts
-      for (let g = 0; g < 3; g++) {
-        const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.1, 5), tussockMat);
-        tuft.position.set(5.1 + g * 1.1, 0.5, z - 2 + (g % 2));
+      // Large glowing shopfront window
+      const win = new THREE.Mesh(
+        new THREE.BoxGeometry(s.w * 0.72, 2.1, 0.15),
+        new THREE.MeshStandardMaterial({
+          color: '#bae6fd',
+          emissive: '#fef08a',
+          emissiveIntensity: 0.2,
+          roughness: 0.2
+        })
+      );
+      win.position.set(0, 1.45, frontDir * 3.62);
+      grp.add(win);
+
+      this.scene.add(grp);
+    }
+  }
+
+  private buildEppingStationRail(): THREE.Group {
+    // Elevated concrete rail viaduct running North-South along x = -26
+    const concreteMat = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.88 });
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(9.6, 0.9, 270), concreteMat);
+    deck.position.set(-26, 4.4, -30);
+    deck.receiveShadow = true;
+    deck.castShadow = true;
+    this.scene.add(deck);
+
+    // Viaduct concrete support piers
+    for (let z = -150; z <= 90; z += 18) {
+      const pier = new THREE.Mesh(new THREE.BoxGeometry(2.2, 4.4, 2.2), concreteMat);
+      pier.position.set(-26, 2.2, z);
+      pier.castShadow = true;
+      this.scene.add(pier);
+    }
+
+    // Twin steel rail tracks
+    const railMat = new THREE.MeshStandardMaterial({ color: '#334155', metalness: 0.65, roughness: 0.35 });
+    for (const rx of [-28.2, -26.8, -25.2, -23.8]) {
+      const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.14, 270), railMat);
+      rail.position.set(rx, 4.92, -30);
+      this.scene.add(rail);
+    }
+
+    // Epping Station Platform Canopy (z = 16..52)
+    const canopy = new THREE.Mesh(
+      new THREE.BoxGeometry(11.6, 0.35, 36),
+      new THREE.MeshStandardMaterial({ color: '#0369a1', roughness: 0.45 })
+    );
+    canopy.position.set(-26, 9.2, 34);
+    canopy.castShadow = true;
+    this.scene.add(canopy);
+
+    // Big Epping Station M1/T9 signboard facing East toward Oxford/Pembroke St
+    const stnTex = createSignTexture({
+      title: 'EPPING STATION',
+      subtitle: 'METRO M1  •  T9 NORTHERN LINE',
+      bg: '#0072ce',
+      fg: '#ffffff',
+      accent: '#14b8a6',
+      border: '#ffffff'
+    });
+    const stnSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(13.5, 3.2),
+      new THREE.MeshBasicMaterial({ map: stnTex })
+    );
+    stnSign.rotation.y = Math.PI / 2;
+    stnSign.position.set(-20.1, 7.6, 34);
+    this.scene.add(stnSign);
+
+    // Animated sleek 4-car Sydney Metro / Waratah Train!
+    const train = new THREE.Group();
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.3 });
+    const tealMat = new THREE.MeshStandardMaterial({ color: '#0d9488', roughness: 0.35 });
+    const winMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.2, metalness: 0.5 });
+
+    for (let i = 0; i < 4; i += 1) {
+      const car = new THREE.Group();
+      car.position.z = i * 10.6;
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.8, 3.0, 9.8), whiteMat);
+      body.position.y = 1.8;
+      body.castShadow = true;
+      car.add(body);
+
+      const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.65, 9.82), tealMat);
+      stripe.position.y = 1.05;
+      car.add(stripe);
+
+      const stripWin = new THREE.Mesh(new THREE.BoxGeometry(2.86, 0.95, 8.6), winMat);
+      stripWin.position.y = 2.25;
+      car.add(stripWin);
+
+      train.add(car);
+    }
+    train.position.set(-24.5, 4.95, this.trainZ);
+    this.scene.add(train);
+
+    return train;
+  }
+
+  private buildPembrokePlazaAndJacarandas(): void {
+    // Epping Station Bus Shelter Plaza on West side of Pembroke St
+    const shelter = new THREE.Group();
+    shelter.position.set(-14.5, 0, 38);
+    const roof = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.18, 7.5),
+      new THREE.MeshStandardMaterial({ color: '#0284c7', roughness: 0.4 })
+    );
+    roof.position.y = 2.9;
+    roof.castShadow = true;
+    shelter.add(roof);
+
+    const glass = new THREE.Mesh(
+      new THREE.BoxGeometry(0.12, 2.5, 6.8),
+      new THREE.MeshStandardMaterial({ color: '#bae6fd', transparent: true, opacity: 0.6 })
+    );
+    glass.position.set(-1.3, 1.45, 0);
+    shelter.add(glass);
+    this.scene.add(shelter);
+
+    // Blooming purple Sydney Jacarandas lining Pembroke St (Northbound & Eastbound)
+    const jacarandaSpots: [number, number, number][] = [
+      [6.2, 34, 1.15],
+      [6.2, 8, 1.2],
+      [6.2, -10, 1.1],
+      [-14.5, 4, 1.15],
+      [10, -16.5, 1.25],
+      [22, -16.5, 1.15],
+      [36, -16.5, 1.2],
+      [14, -36.5, 1.1],
+      [30, -36.5, 1.25],
+      [44, -36.5, 1.15]
+    ];
+    for (const [jx, jz, sc] of jacarandaSpots) {
+      this.addJacarandaTree(jx, jz, sc);
+    }
+
+    // Low-rise residential terrace / townhouses along Pembroke St South
+    this.buildFederationHouse(24, -4.5, Math.PI, false);
+    this.buildFederationHouse(39, -4.5, Math.PI, false);
+  }
+
+  private buildEppingOvalAndDevlinsCreek(): {
+    group: THREE.Group;
+    leftWing: THREE.Mesh;
+    rightWing: THREE.Mesh;
+  } {
+    // 1. Epping Oval on the RIGHT (East: x = 58..104, z = -86..-26)
+    const ovalTex = createGrassTexture(6, 8, 'oval');
+    const ovalMesh = new THREE.Mesh(
+      new THREE.CircleGeometry(24, 40),
+      new THREE.MeshStandardMaterial({ map: ovalTex, roughness: 0.92 })
+    );
+    ovalMesh.rotation.x = -Math.PI / 2;
+    ovalMesh.scale.set(0.95, 1.25, 1);
+    ovalMesh.position.set(81, 0.03, -56);
+    ovalMesh.receiveShadow = true;
+    this.scene.add(ovalMesh);
+
+    // White oval cricket boundary ring
+    const boundary = new THREE.Mesh(
+      new THREE.RingGeometry(21.4, 21.85, 48),
+      new THREE.MeshBasicMaterial({ color: '#ffffff', side: THREE.DoubleSide })
+    );
+    boundary.rotation.x = -Math.PI / 2;
+    boundary.scale.set(0.95, 1.25, 1);
+    boundary.position.set(81, 0.05, -56);
+    this.scene.add(boundary);
+
+    // Central tan cricket pitch strip
+    const pitch = new THREE.Mesh(
+      new THREE.BoxGeometry(3.2, 0.04, 15.5),
+      new THREE.MeshStandardMaterial({ color: '#d6b482', roughness: 0.95 })
+    );
+    pitch.position.set(81, 0.045, -56);
+    pitch.receiveShadow = true;
+    this.scene.add(pitch);
+
+    // White wooden oval fence along West edge next to the footpath
+    const fenceMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.72 });
+    for (let fz = -84; fz <= -28; fz += 4) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.05, 0.18), fenceMat);
+      post.position.set(57.2, 0.52, fz);
+      post.castShadow = true;
+      this.scene.add(post);
+    }
+    const topRail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 56), fenceMat);
+    topRail.position.set(57.2, 0.92, -56);
+    this.scene.add(topRail);
+
+    // Classic Epping Oval Pavilion
+    const pav = new THREE.Group();
+    pav.position.set(80, 0, -24.5);
+    const brick = createBrickTextures(2, 1, 'school');
+    const pavBody = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 4.0, 5.8),
+      new THREE.MeshStandardMaterial({ map: brick.map, roughness: 0.85 })
+    );
+    pavBody.position.y = 2.0;
+    pavBody.castShadow = true;
+    pav.add(pavBody);
+    const pavRoof = new THREE.Mesh(
+      new THREE.BoxGeometry(15.2, 0.45, 7.2),
+      new THREE.MeshStandardMaterial({ color: '#14532d', roughness: 0.7 })
+    );
+    pavRoof.position.y = 4.2;
+    pavRoof.castShadow = true;
+    pav.add(pavRoof);
+    const pavSignTex = createSignTexture({
+      title: 'EPPING OVAL PAVILION',
+      subtitle: 'CITY OF PARRAMATTA',
+      bg: '#14532d',
+      fg: '#fef9c3',
+      border: '#facc15'
+    });
+    const pavSign = new THREE.Mesh(
+      new THREE.PlaneGeometry(9.6, 1.5),
+      new THREE.MeshBasicMaterial({ map: pavSignTex })
+    );
+    pavSign.position.set(0, 3.1, -2.96);
+    pavSign.rotation.y = Math.PI;
+    pav.add(pavSign);
+    this.scene.add(pav);
+
+    // 2. Devlins Creek Bushland on the LEFT (West: x = 18..47, z = -86..-34)
+    // Shimmering creek water channel
+    const creek = new THREE.Mesh(
+      new THREE.PlaneGeometry(5.5, 52),
+      new THREE.MeshStandardMaterial({
+        color: '#0ea5e9',
+        emissive: '#0369a1',
+        emissiveIntensity: 0.25,
+        roughness: 0.18,
+        metalness: 0.35
+      })
+    );
+    creek.rotation.x = -Math.PI / 2;
+    creek.position.set(32, 0.02, -60);
+    this.scene.add(creek);
+
+    // Swaying Eucalyptus Gum Trees + Long Grass Verge tufts right along path edge (x = 46..48.5)
+    const gumSpots: [number, number, number][] = [
+      [44, -40, 1.3],
+      [39, -50, 1.45],
+      [45, -60, 1.25],
+      [38, -72, 1.5],
+      [44, -81, 1.35],
+      [25, -45, 1.4],
+      [24, -66, 1.35],
+      [60, -34, 1.2],
+      [60, -82, 1.2]
+    ];
+    for (const [gx, gz, sc] of gumSpots) {
+      const g = this.addEucalyptusTree(gx, gz, sc);
+      this.swayingGums.push(g);
+    }
+
+    // Long bushland grass tufts along Devlins Creek verge (visual cue for snake quest!)
+    const grassMat = new THREE.MeshStandardMaterial({ color: '#3f7d20', roughness: 0.9 });
+    for (let z = -82; z <= -42; z += 3.2) {
+      for (let k = 0; k < 3; k += 1) {
+        const tuft = new THREE.Mesh(new THREE.ConeGeometry(0.45, 1.15, 5), grassMat);
+        tuft.position.set(47.2 - k * 1.1 + (z % 2) * 0.3, 0.52, z + k * 0.6);
+        tuft.rotation.z = (k - 1) * 0.18;
+        tuft.castShadow = true;
         this.scene.add(tuft);
       }
     }
 
-    // Timber bushland railing along right side
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x7d5a3b, roughness: 0.9 });
-    const rail = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.16, 62), railMat);
-    rail.position.set(4.8, 0.95, -158);
-    this.scene.add(rail);
-    for (let pz = -128; pz >= -188; pz -= 6) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.1, 0.18), railMat);
-      post.position.set(4.8, 0.55, pz);
-      this.scene.add(post);
-    }
+    // Timber park benches along the parkland path
+    this.addParkBench(55.4, -38);
+    this.addParkBench(55.4, -64);
+
+    // 3. Animated 3D Australian Magpie circling overhead!
+    const magpieGroup = new THREE.Group();
+    const blackMat = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.5 });
+    const whiteMat = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.5 });
+
+    const body = new THREE.Mesh(new THREE.SphereGeometry(0.42, 10, 8), blackMat);
+    body.scale.set(0.85, 0.7, 1.55);
+    magpieGroup.add(body);
+
+    const nape = new THREE.Mesh(new THREE.BoxGeometry(0.45, 0.22, 0.45), whiteMat);
+    nape.position.set(0, 0.2, 0.15);
+    magpieGroup.add(nape);
+
+    const wingGeo = new THREE.BoxGeometry(1.15, 0.08, 0.45);
+    const leftWing = new THREE.Mesh(wingGeo, blackMat);
+    leftWing.position.set(-0.62, 0.05, 0);
+    magpieGroup.add(leftWing);
+
+    const rightWing = new THREE.Mesh(wingGeo, blackMat);
+    rightWing.position.set(0.62, 0.05, 0);
+    magpieGroup.add(rightWing);
+
+    magpieGroup.position.set(52, 7.2, -52);
+    this.scene.add(magpieGroup);
+
+    return { group: magpieGroup, leftWing, rightWing };
   }
 
-  private addParkBench(x: number, z: number): void {
-    const bench = new THREE.Group();
-    bench.position.set(x, 0, z);
-    bench.rotation.y = Math.PI / 2;
-    const wood = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.85 });
-    const iron = new THREE.MeshStandardMaterial({ color: 0x2d3748, roughness: 0.6 });
+  private buildNorfolkSchoolZoneAndSchool(): {
+    teacherArm: THREE.Group;
+    lollipopArm: THREE.Group;
+  } {
+    // 1. Iconic NSW 40 km/h SCHOOL ZONE flashing signs
+    this.addNswSchoolZoneSign(55.0, -92);
+    this.addNswSchoolZoneSign(55.0, -124);
+    this.addNswSchoolZoneSign(37.5, -124);
 
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.12, 0.6), wood);
-    seat.position.y = 0.55;
-    seat.castShadow = true;
-    bench.add(seat);
+    // 2. Blue-and-white Sydney NSW School Bus parked at Norfolk Rd Bus Bay (47.4, -112)
+    const schoolBus = this.buildStaticNswSchoolBus();
+    schoolBus.position.set(47.4, 0, -112);
+    this.scene.add(schoolBus);
 
-    const back = new THREE.Mesh(new THREE.BoxGeometry(2.2, 0.5, 0.1), wood);
-    back.position.set(0, 0.92, -0.26);
-    bench.add(back);
+    // 3. Animated 3D Lollipop Crossing Supervisor at Norfolk Rd School Crossing!
+    const supervisor = this.buildFriendlyAdult('#eaff00', '#1e3a8a', '#f1c27d', true);
+    supervisor.group.position.set(49.2, 0, -133.2);
+    supervisor.group.rotation.y = -Math.PI / 2;
+    // Red octagonal STOP lollipop bat in hand
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.04, 0.04, 1.5, 8),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0' })
+    );
+    pole.position.set(0, 0.45, 0);
+    supervisor.rightArm.add(pole);
 
-    for (const lx of [-0.85, 0.85]) {
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.55, 0.55), iron);
-      leg.position.set(lx, 0.27, 0);
-      bench.add(leg);
-    }
-
-    this.scene.add(bench);
-  }
-
-  private buildSydneyBusShelter(x: number, z: number): void {
-    const shelter = new THREE.Group();
-    shelter.position.set(x, 0, z);
-
-    const frameMat = new THREE.MeshStandardMaterial({ color: 0x1e3a5f, roughness: 0.45 });
-    const glassMat = new THREE.MeshStandardMaterial({
-      color: 0xb7dff7,
-      transparent: true,
-      opacity: 0.55,
-      roughness: 0.15,
+    const stopTex = createSignTexture({
+      title: 'STOP',
+      bg: '#dc2626',
+      fg: '#ffffff',
+      border: '#ffffff',
+      width: 256,
+      height: 256
     });
-
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(2.4, 0.18, 5.2), frameMat);
-    roof.position.y = 2.85;
-    roof.castShadow = true;
-    shelter.add(roof);
-
-    const backGlass = new THREE.Mesh(new THREE.BoxGeometry(0.1, 2.6, 4.8), glassMat);
-    backGlass.position.set(1.05, 1.4, 0);
-    shelter.add(backGlass);
-
-    for (const pz of [-2.3, 2.3]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.14, 2.8, 0.14), frameMat);
-      post.position.set(1.0, 1.4, pz);
-      shelter.add(post);
-    }
-
-    const seat = new THREE.Mesh(
-      new THREE.BoxGeometry(0.55, 0.12, 3.6),
-      new THREE.MeshStandardMaterial({ color: 0xf4b942 })
+    const bat = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.45, 0.45, 0.08, 8),
+      new THREE.MeshStandardMaterial({ map: stopTex, roughness: 0.4 })
     );
-    seat.position.set(0.55, 0.55, 0);
-    shelter.add(seat);
+    bat.rotation.x = Math.PI / 2;
+    bat.position.set(0, 1.25, 0);
+    supervisor.rightArm.add(bat);
+    this.scene.add(supervisor.group);
 
-    // Classic NSW Blue & Yellow Bus Stop pole
-    const busPole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.07, 0.07, 3.2, 8),
-      new THREE.MeshStandardMaterial({ color: 0x0072ce })
-    );
-    busPole.position.set(-1.3, 1.6, -2.6);
-    shelter.add(busPole);
-
-    const busSignTex = this.makeSignTexture(['BUS STOP', 'Norfolk Rd'], '#0072ce', '#ffffff', '#f4b942', 256, 128);
-    const busSign = new THREE.Mesh(
-      new THREE.BoxGeometry(1.1, 0.65, 0.1),
-      new THREE.MeshStandardMaterial({ map: busSignTex })
-    );
-    busSign.position.set(-1.3, 3.1, -2.6);
-    shelter.add(busSign);
-
-    this.scene.add(shelter);
-  }
-
-  private buildEppingPublicSchool(): void {
+    // 4. EPPING PUBLIC SCHOOL (2–16 Norfolk Rd, Epping NSW 2121)
     const school = new THREE.Group();
-    school.position.set(0, 0, SCHOOL_GATE_Z);
+    school.position.set(17, 0, -136);
 
-    // Paved welcoming courtyard
-    const courtyard = new THREE.Mesh(
-      new THREE.PlaneGeometry(34, 26),
-      new THREE.MeshStandardMaterial({ color: 0xded5c5, roughness: 0.85 })
+    const brick = createBrickTextures(4, 2, 'school');
+    const roofTex = createTerracottaRoofTextures(5, 2.5);
+
+    // Main heritage red-brick school building
+    const mainHall = new THREE.Mesh(
+      new THREE.BoxGeometry(14, 7.6, 26),
+      new THREE.MeshStandardMaterial({
+        map: brick.map,
+        bumpMap: brick.bumpMap,
+        bumpScale: 0.06,
+        roughness: 0.85
+      })
     );
-    courtyard.rotation.x = -Math.PI / 2;
-    courtyard.position.set(0, 0.015, -10);
-    courtyard.receiveShadow = true;
-    school.add(courtyard);
-
-    // Brick gate pillars & wrought-iron fence
-    const brickMat = new THREE.MeshStandardMaterial({ color: 0xa64433, roughness: 0.82 });
-    const creamMat = new THREE.MeshStandardMaterial({ color: 0xfdfaf2, roughness: 0.65 });
-    const ironMat = new THREE.MeshStandardMaterial({ color: 0x16325b, roughness: 0.4 });
-
-    for (const px of [-5.2, 5.2]) {
-      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.3, 4.4, 1.3), brickMat);
-      pillar.position.set(px, 2.2, 0);
-      pillar.castShadow = true;
-      school.add(pillar);
-
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(1.55, 0.32, 1.55), creamMat);
-      cap.position.set(px, 4.5, 0);
-      school.add(cap);
-    }
-
-    // Side school perimeter fences
-    for (const side of [-1, 1]) {
-      const fence = new THREE.Mesh(new THREE.BoxGeometry(15, 1.8, 0.25), ironMat);
-      fence.position.set(side * 13.2, 0.9, 0);
-      school.add(fence);
-    }
-
-    // Welcoming Overhead Banner: EPPING PUBLIC SCHOOL — 2–16 Norfolk Rd
-    const bannerTex = this.makeSignTexture(
-      ['EPPING PUBLIC SCHOOL', '2–16 Norfolk Rd, Epping NSW 2121'],
-      '#16325b',
-      '#ffffff',
-      '#f4b942',
-      1024,
-      220
-    );
-    const banner = new THREE.Mesh(
-      new THREE.BoxGeometry(12.2, 2.3, 0.35),
-      new THREE.MeshStandardMaterial({ map: bannerTex, roughness: 0.35 })
-    );
-    banner.position.set(0, 5.25, 0);
-    banner.castShadow = true;
-    school.add(banner);
-
-    // Main Heritage + Modern Aussie School Building behind courtyard
-    const mainHall = new THREE.Mesh(new THREE.BoxGeometry(24, 6.2, 9.5), brickMat);
-    mainHall.position.set(0, 3.1, -15);
+    mainHall.position.y = 3.8;
     mainHall.castShadow = true;
     mainHall.receiveShadow = true;
     school.add(mainHall);
 
-    const roof = new THREE.Mesh(
-      new THREE.ConeGeometry(16, 4.2, 4),
-      new THREE.MeshStandardMaterial({ color: 0x355b4b, roughness: 0.72 })
+    // Sandstone trim cornice
+    const trim = new THREE.Mesh(
+      new THREE.BoxGeometry(14.5, 0.55, 26.5),
+      new THREE.MeshStandardMaterial({ color: '#efe5ce', roughness: 0.8 })
     );
-    roof.rotation.y = Math.PI / 4;
-    roof.scale.set(1.3, 1, 0.65);
-    roof.position.set(0, 8.2, -15);
-    roof.castShadow = true;
-    school.add(roof);
+    trim.position.y = 7.65;
+    school.add(trim);
 
-    // School windows
-    const winMat = new THREE.MeshStandardMaterial({ color: 0xb7dff7, roughness: 0.2 });
-    for (let wx = -8; wx <= 8; wx += 4) {
-      const win = new THREE.Mesh(new THREE.BoxGeometry(2.1, 2.0, 0.2), winMat);
-      win.position.set(wx, 3.4, -10.2);
-      school.add(win);
-    }
-
-    // Flagpole with stylised navy/gold Aussie school flag
-    const flagpole = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.08, 0.1, 8.5, 8),
-      new THREE.MeshStandardMaterial({ color: 0xe2e8f0 })
-    );
-    flagpole.position.set(-8.5, 4.25, -4.5);
-    school.add(flagpole);
-
-    const flag = new THREE.Mesh(
-      new THREE.BoxGeometry(2.4, 1.35, 0.08),
-      new THREE.MeshStandardMaterial({ color: 0x16325b })
-    );
-    flag.position.set(-7.3, 7.6, -4.5);
-    school.add(flag);
-
-    const flagStar = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.45, 0.1),
-      new THREE.MeshStandardMaterial({ color: 0xf4b942 })
-    );
-    flagStar.position.set(-7.6, 7.6, -4.5);
-    school.add(flagStar);
-
-    // Smiling teacher / crossing supervisor waving at the school gate
-    const teacher = new THREE.Group();
-    teacher.position.set(3.4, 0, -1.5);
-
-    const skirt = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.32, 0.46, 0.9, 10),
-      new THREE.MeshStandardMaterial({ color: 0x16325b })
-    );
-    skirt.position.y = 0.45;
-    teacher.add(skirt);
-
-    const vest = new THREE.Mesh(
-      new THREE.BoxGeometry(0.62, 0.8, 0.36),
-      new THREE.MeshStandardMaterial({ color: 0xf4b942 })
-    );
-    vest.position.y = 1.25;
-    vest.castShadow = true;
-    teacher.add(vest);
-
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.27, 14, 14),
-      new THREE.MeshStandardMaterial({ color: 0xf3c39e })
-    );
-    head.position.y = 1.92;
-    teacher.add(head);
-
-    this.teacherArm.position.set(-0.38, 1.56, 0);
-    const arm = new THREE.Mesh(
-      new THREE.BoxGeometry(0.16, 0.62, 0.16),
-      new THREE.MeshStandardMaterial({ color: 0xf3c39e })
-    );
-    arm.position.y = 0.24;
-    this.teacherArm.add(arm);
-    teacher.add(this.teacherArm);
-
-    school.add(teacher);
-
-    // Jacarandas framing the school gate
-    this.addJacarandaTree(-10.5, SCHOOL_GATE_Z + 4, 1.15);
-    this.addJacarandaTree(10.5, SCHOOL_GATE_Z + 4, 1.15);
-
-    this.scene.add(school);
-  }
-
-  private buildPlayerAvatar(): void {
-    const navyMat = new THREE.MeshStandardMaterial({ color: 0x16325b, roughness: 0.65 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xf4b942, roughness: 0.5 });
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf6cba4, roughness: 0.65 });
-    const shoeMat = new THREE.MeshStandardMaterial({ color: 0x1c222b, roughness: 0.8 });
-    const bagMat = new THREE.MeshStandardMaterial({ color: 0xd94a38, roughness: 0.6 });
-    const bottleMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, roughness: 0.3 });
-
-    // Legs (with pivot at hip for walk cycle)
-    const buildLeg = (pivot: THREE.Group, xOffset: number) => {
-      pivot.position.set(xOffset, 0.65, 0);
-      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.52, 0.22), skinMat);
-      leg.position.y = -0.26;
-      leg.castShadow = true;
-      pivot.add(leg);
-
-      const sock = new THREE.Mesh(
-        new THREE.BoxGeometry(0.23, 0.16, 0.23),
-        new THREE.MeshStandardMaterial({ color: 0xffffff })
-      );
-      sock.position.y = -0.46;
-      pivot.add(sock);
-
-      const shoe = new THREE.Mesh(new THREE.BoxGeometry(0.25, 0.14, 0.34), shoeMat);
-      shoe.position.set(0, -0.58, -0.04);
-      shoe.castShadow = true;
-      pivot.add(shoe);
-
-      this.playerGroup.add(pivot);
-    };
-
-    buildLeg(this.playerLeftLeg, -0.17);
-    buildLeg(this.playerRightLeg, 0.17);
-
-    // Aussie school uniform torso (navy + gold school stripe)
-    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), navyMat);
-    torso.position.y = 1.02;
-    torso.castShadow = true;
-    this.playerGroup.add(torso);
-
-    const collar = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.12, 0.38), goldMat);
-    collar.position.y = 1.32;
-    this.playerGroup.add(collar);
-
-    // Arms
-    const buildArm = (pivot: THREE.Group, xOffset: number) => {
-      pivot.position.set(xOffset, 1.3, 0);
-      const sleeve = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.22, 0.2), navyMat);
-      sleeve.position.y = -0.1;
-      pivot.add(sleeve);
-
-      const arm = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.38, 0.15), skinMat);
-      arm.position.y = -0.34;
-      arm.castShadow = true;
-      pivot.add(arm);
-
-      this.playerGroup.add(pivot);
-    };
-    buildArm(this.playerLeftArm, -0.4);
-    buildArm(this.playerRightArm, 0.4);
-
-    // Backpack + water bottle peeking out side pocket
-    this.playerBackpack.position.set(0, 1.04, 0.27);
-    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.62, 0.24), bagMat);
-    pack.castShadow = true;
-    this.playerBackpack.add(pack);
-
-    const bottle = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.26, 8), bottleMat);
-    bottle.position.set(0.28, 0.06, 0);
-    this.playerBackpack.add(bottle);
-    this.playerGroup.add(this.playerBackpack);
-
-    // Head
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 16, 16), skinMat);
-    head.position.y = 1.66;
-    head.castShadow = true;
-    this.playerGroup.add(head);
-
-    // Expressive eyes facing forward (-Z)
-    const eyeMat = new THREE.MeshBasicMaterial({ color: 0x1a202c });
-    for (const ex of [-0.1, 0.1]) {
-      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.036, 8, 8), eyeMat);
-      eye.position.set(ex, 1.68, -0.25);
-      this.playerGroup.add(eye);
-    }
-
-    // Broad-brim Navy & Gold Aussie School Sun Hat ("No Hat, No Play!")
-    this.playerHatGroup.position.set(0, 1.88, 0);
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.46, 0.48, 0.05, 18), navyMat);
-    brim.castShadow = true;
-    this.playerHatGroup.add(brim);
-
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.25, 0.29, 0.22, 16), navyMat);
-    crown.position.y = 0.12;
-    this.playerHatGroup.add(crown);
-
-    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.06, 16), goldMat);
-    band.position.y = 0.05;
-    this.playerHatGroup.add(band);
-
-    this.playerGroup.add(this.playerHatGroup);
-    this.playerGroup.position.set(0, 0, 0);
-    this.scene.add(this.playerGroup);
-  }
-
-  private buildTargetRing(): THREE.Mesh {
-    const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.62, 24),
-      new THREE.MeshBasicMaterial({
-        color: 0xf4b942,
-        transparent: true,
-        opacity: 0.85,
-        side: THREE.DoubleSide,
+    // Pitched heritage terracotta roof
+    const sRoof = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.4, 10.6, 27, 4),
+      new THREE.MeshStandardMaterial({
+        map: roofTex.map,
+        bumpMap: roofTex.bumpMap,
+        bumpScale: 0.07,
+        roughness: 0.78
       })
     );
-    ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.06;
-    ring.visible = false;
-    this.scene.add(ring);
-    return ring;
+    sRoof.rotation.x = Math.PI / 2;
+    sRoof.rotation.y = Math.PI / 4;
+    sRoof.scale.set(1, 0.44, 1);
+    sRoof.position.y = 9.8;
+    sRoof.castShadow = true;
+    school.add(sRoof);
+
+    // Central clock gable facing Norfolk Rd (+X)
+    const clockFace = new THREE.Mesh(
+      new THREE.CylinderGeometry(1.15, 1.15, 0.2, 20),
+      new THREE.MeshStandardMaterial({ color: '#fefce8', roughness: 0.3 })
+    );
+    clockFace.rotation.z = Math.PI / 2;
+    clockFace.position.set(7.15, 6.1, 0);
+    school.add(clockFace);
+
+    // Heritage school windows along East facade
+    const winMat = new THREE.MeshStandardMaterial({
+      color: '#fef3c7',
+      emissive: '#fde047',
+      emissiveIntensity: 0.28,
+      roughness: 0.2
+    });
+    for (const wz of [-9.5, -5.2, 5.2, 9.5]) {
+      for (const wy of [2.5, 5.3]) {
+        const w = new THREE.Mesh(new THREE.BoxGeometry(0.2, 1.75, 2.2), winMat);
+        w.position.set(7.05, wy, wz);
+        school.add(w);
+      }
+    }
+
+    this.scene.add(school);
+
+    // Welcoming Epping Public School Arch Gate right at (32.5, -136)
+    const archGrp = new THREE.Group();
+    archGrp.position.set(32.5, 0, -136);
+    const pillarMat = new THREE.MeshStandardMaterial({ map: brick.map, roughness: 0.85 });
+    for (const pz of [-4.2, 4.2]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(1.1, 4.6, 1.1), pillarMat);
+      pillar.position.set(0, 2.3, pz);
+      pillar.castShadow = true;
+      archGrp.add(pillar);
+    }
+    const archSignTex = createSignTexture({
+      title: 'EPPING PUBLIC SCHOOL',
+      subtitle: '2–16 NORFOLK RD, EPPING NSW 2121',
+      bg: '#7f1d1d',
+      fg: '#fef08a',
+      border: '#facc15',
+      width: 768,
+      height: 192
+    });
+    const archBoard = new THREE.Mesh(
+      new THREE.BoxGeometry(0.35, 1.85, 9.6),
+      new THREE.MeshStandardMaterial({ map: archSignTex, roughness: 0.45 })
+    );
+    archBoard.position.set(0, 5.1, 0);
+    archBoard.castShadow = true;
+    archGrp.add(archBoard);
+    this.scene.add(archGrp);
+
+    // Twin Flagpoles flying Australian & NSW Flags!
+    this.addFlagpole(27.5, -142.5, 'australia');
+    this.addFlagpole(27.5, -129.5, 'nsw');
+
+    // Smiling 3D Teacher waving warmly at the School Gate!
+    const teacher = this.buildFriendlyAdult('#2563eb', '#1e293b', '#f5cba7', false);
+    teacher.group.position.set(30.2, 0, -133.2);
+    teacher.group.rotation.y = Math.PI / 2; // Facing East toward incoming student
+    this.scene.add(teacher.group);
+
+    // School playground shade trees
+    this.addJacarandaTree(28, -149, 1.25);
+    this.addEucalyptusTree(28, -122, 1.2);
+
+    return {
+      teacherArm: teacher.rightArm,
+      lollipopArm: supervisor.rightArm
+    };
   }
 
-  private buildVictoryConfetti(): void {
-    const colours = [0xf4b942, 0x2d7a4f, 0x8a64d6, 0xd94a38, 0x38bdf8];
-    for (let i = 0; i < 42; i++) {
-      const bit = new THREE.Mesh(
-        new THREE.BoxGeometry(0.24, 0.24, 0.06),
-        new THREE.MeshBasicMaterial({ color: colours[i % colours.length] })
+  private addFlagpole(x: number, z: number, kind: 'australia' | 'nsw'): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.08, 0.12, 9.2, 10),
+      new THREE.MeshStandardMaterial({ color: '#e2e8f0', metalness: 0.7, roughness: 0.3 })
+    );
+    pole.position.y = 4.6;
+    pole.castShadow = true;
+    grp.add(pole);
+
+    const flagTex = createFlagTexture(kind);
+    const flag = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.8, 1.4),
+      new THREE.MeshStandardMaterial({ map: flagTex, side: THREE.DoubleSide, roughness: 0.65 })
+    );
+    flag.position.set(1.45, 8.3, 0);
+    grp.add(flag);
+    this.flagMeshes.push(flag);
+    this.scene.add(grp);
+  }
+
+  private addNswSchoolZoneSign(x: number, z: number): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+
+    const pole = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.09, 0.09, 4.1, 10),
+      new THREE.MeshStandardMaterial({ color: '#94a3b8', metalness: 0.5 })
+    );
+    pole.position.y = 2.05;
+    pole.castShadow = true;
+    grp.add(pole);
+
+    const signTex = createNswSchoolZone40Texture();
+    const board = new THREE.Mesh(
+      new THREE.BoxGeometry(1.45, 2.15, 0.1),
+      new THREE.MeshStandardMaterial({ map: signTex, roughness: 0.4 })
+    );
+    board.position.y = 3.2;
+    board.castShadow = true;
+    grp.add(board);
+
+    // Dual alternating flashing amber wig-wag LEDs above the sign
+    const lMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.5
+    });
+    const rMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.1
+    });
+    this.wigWagLeft.push(lMat);
+    this.wigWagRight.push(rMat);
+
+    const ledL = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), lMat);
+    ledL.position.set(-0.42, 4.46, 0.08);
+    grp.add(ledL);
+    const ledR = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 10), rMat);
+    ledR.position.set(0.42, 4.46, 0.08);
+    grp.add(ledR);
+
+    this.scene.add(grp);
+  }
+
+  private buildStaticNswSchoolBus(): THREE.Group {
+    const bus = this.buildBusMesh();
+    // Add flashing amber school bus wig-wag lamps on roof front/back
+    const lMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#f59e0b',
+      emissiveIntensity: 1.5
+    });
+    const rMat = new THREE.MeshStandardMaterial({
+      color: '#facc15',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.1
+    });
+    this.wigWagLeft.push(lMat);
+    this.wigWagRight.push(rMat);
+
+    const lampL = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), lMat);
+    lampL.position.set(-0.85, 3.12, -4.32);
+    bus.add(lampL);
+    const lampR = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), rMat);
+    lampR.position.set(0.85, 3.12, -4.32);
+    bus.add(lampR);
+    return bus;
+  }
+
+  private buildStreetSigns(): void {
+    const addBlade = (title: string, x: number, z: number, rotY = 0): void => {
+      const grp = new THREE.Group();
+      grp.position.set(x, 0, z);
+      grp.rotation.y = rotY;
+      const pole = new THREE.Mesh(
+        new THREE.CylinderGeometry(0.06, 0.06, 3.2, 8),
+        new THREE.MeshStandardMaterial({ color: '#64748b' })
       );
-      bit.position.set(
-        (Math.random() - 0.5) * 14,
-        1.5 + Math.random() * 6,
-        SCHOOL_GATE_Z + (Math.random() - 0.5) * 6
-      );
-      this.confettiGroup.add(bit);
-    }
-    this.confettiGroup.visible = false;
-  }
+      pole.position.y = 1.6;
+      grp.add(pole);
 
-  setVictoryCelebration(active: boolean): void {
-    this.confettiGroup.visible = active;
-  }
-
-  setGearPacked(packed: boolean): void {
-    this.playerHatGroup.visible = packed;
-    this.playerBackpack.visible = packed;
-    if (packed) {
-      this.hatBounceTimer = 0.9;
-    }
-  }
-
-  setWalkTargetIndicator(target: THREE.Vector3 | null): void {
-    if (!target) {
-      this.targetRing.visible = false;
-      return;
-    }
-    this.targetRing.visible = true;
-    this.targetRing.position.set(target.x, 0.06, target.z);
-  }
-
-  setQuestMarkers(slots: ActiveQuestSlot[]): void {
-    // Clear previous run props
-    while (this.questPropsGroup.children.length > 0) {
-      this.questPropsGroup.remove(this.questPropsGroup.children[0]);
-    }
-    this.questMarkers.length = 0;
-    this.animatedProps.length = 0;
-
-    for (const slot of slots) {
-      const group = new THREE.Group();
-      group.position.set(0, 0, slot.z);
-
-      // Subtle glowing safety-encounter ring on footpath
-      const ringMat = new THREE.MeshBasicMaterial({
-        color: 0xf4b942,
-        transparent: true,
-        opacity: 0.72,
-        side: THREE.DoubleSide,
+      const tex = createSignTexture({
+        title,
+        bg: '#ffffff',
+        fg: '#0f172a',
+        border: '#15803d',
+        width: 384,
+        height: 112
       });
-      const ring = new THREE.Mesh(new THREE.RingGeometry(1.5, 1.95, 28), ringMat);
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.05;
-      group.add(ring);
+      const blade = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 0.62, 0.08),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.45 })
+      );
+      blade.position.y = 3.05;
+      grp.add(blade);
+      this.scene.add(grp);
+    };
 
-      // Floating diamond encounter marker on kerbside
-      const beacon = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.45, 0),
+    addBlade('OXFORD ST', 64.5, 65.2, 0);
+    addBlade('OXFORD ST', 18.5, 65.2, 0);
+    addBlade('PEMBROKE ST', -3.6, 58.5, Math.PI / 2);
+    addBlade('PEMBROKE ST', 4.5, -24.8, 0);
+    addBlade('EPPING OVAL', 56.5, -26.5, -Math.PI / 4);
+    addBlade('NORFOLK RD', 55.2, -88.5, Math.PI / 2);
+  }
+
+  private addJacarandaTree(x: number, z: number, scale = 1): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    grp.scale.setScalar(scale);
+
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.28, 0.44, 3.6, 8),
+      new THREE.MeshStandardMaterial({ color: '#5c4033', roughness: 0.92 })
+    );
+    trunk.position.y = 1.8;
+    trunk.castShadow = true;
+    grp.add(trunk);
+
+    const blossomColors = ['#9333ea', '#a855f7', '#c084fc'];
+    const puffs: [number, number, number, number][] = [
+      [0, 4.9, 0, 2.3],
+      [-1.5, 4.2, 0.7, 1.7],
+      [1.6, 4.3, -0.5, 1.8],
+      [0.3, 5.7, 0.8, 1.5]
+    ];
+    puffs.forEach(([px, py, pz, r], idx) => {
+      const m = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(r, 1),
         new THREE.MeshStandardMaterial({
-          color: 0xf4b942,
-          emissive: 0xd98a00,
-          emissiveIntensity: 0.45,
+          color: blossomColors[idx % blossomColors.length],
+          roughness: 0.88
         })
       );
-      beacon.position.set(-2.9, 2.2, 0);
-      group.add(beacon);
+      m.position.set(px, py, pz);
+      m.castShadow = true;
+      grp.add(m);
+    });
 
-      // Add thematic 3D prop matching the randomly chosen quest!
-      this.attachQuestProp(group, slot.quest.id);
-
-      this.questPropsGroup.add(group);
-      this.questMarkers.push({ slotIndex: slot.slotIndex, group, ringMat, beacon });
-    }
+    this.scene.add(grp);
   }
 
-  markQuestCompleted(slotIndex: number): void {
-    const m = this.questMarkers.find((item) => item.slotIndex === slotIndex);
-    if (!m) return;
-    m.ringMat.color.setHex(0x2d7a4f);
-    m.ringMat.opacity = 0.38;
-    m.beacon.visible = false;
-  }
+  private addEucalyptusTree(x: number, z: number, scale = 1): THREE.Group {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    grp.scale.setScalar(scale);
 
-  private attachQuestProp(parent: THREE.Group, questId: QuestId): void {
-    switch (questId) {
-      case '01-stranger-lure': {
-        const car = this.makeMiniPropCar(0x3b4252);
-        car.position.set(5.4, 0, 0.5);
-        car.rotation.y = Math.PI / 2;
-        parent.add(car);
-        const figure = this.makeMiniPerson(0x475569);
-        figure.position.set(3.8, 0, -0.4);
-        parent.add(figure);
-        break;
-      }
-      case '02-magpie-swoop': {
-        const bird = new THREE.Group();
-        const body = new THREE.Mesh(
-          new THREE.BoxGeometry(0.45, 0.22, 0.65),
-          new THREE.MeshStandardMaterial({ color: 0x111827 })
-        );
-        const patch = new THREE.Mesh(
-          new THREE.BoxGeometry(0.32, 0.12, 0.28),
-          new THREE.MeshStandardMaterial({ color: 0xffffff })
-        );
-        patch.position.y = 0.1;
-        const wings = new THREE.Mesh(
-          new THREE.BoxGeometry(1.4, 0.08, 0.3),
-          new THREE.MeshStandardMaterial({ color: 0x111827 })
-        );
-        bird.add(body, patch, wings);
-        bird.position.set(2.5, 4.4, 0);
-        parent.add(bird);
-        this.animatedProps.push({
-          update: (t) => {
-            bird.position.x = Math.cos(t * 2.2) * 3.2;
-            bird.position.z = Math.sin(t * 2.2) * 2.4;
-            bird.position.y = 3.6 + Math.sin(t * 4.4) * 0.7;
-            bird.rotation.y = -t * 2.2;
-          },
-        });
-        break;
-      }
-      case '03-driveway-reversing': {
-        const car = this.makeMiniPropCar(0x2b6cb0, true);
-        car.position.set(5.8, 0, 0);
-        parent.add(car);
-        this.animatedProps.push({
-          update: (t) => {
-            car.position.x = 5.4 + Math.sin(t * 2.2) * 0.55;
-          },
-        });
-        break;
-      }
-      case '04-fake-pickup': {
-        const car = this.makeMiniPropCar(0x94a3b8);
-        car.position.set(5.2, 0, 0);
-        car.rotation.y = Math.PI / 2;
-        parent.add(car);
-        break;
-      }
-      case '05-brown-snake': {
-        const snake = new THREE.Group();
-        const mat = new THREE.MeshStandardMaterial({ color: 0x7c5329, roughness: 0.6 });
-        for (let i = 0; i < 6; i++) {
-          const seg = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), mat);
-          seg.position.set(3.5 + i * 0.26, 0.12, Math.sin(i * 1.1) * 0.25);
-          snake.add(seg);
-        }
-        parent.add(snake);
-        this.animatedProps.push({
-          update: (t) => {
-            snake.position.z = Math.sin(t * 3.5) * 0.22;
-          },
-        });
-        break;
-      }
-      case '06-loose-dog': {
-        const dog = new THREE.Group();
-        const fur = new THREE.MeshStandardMaterial({ color: 0xb97a3d });
-        const body = new THREE.Mesh(new THREE.BoxGeometry(0.95, 0.45, 0.42), fur);
-        body.position.y = 0.55;
-        const head = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.35, 0.36), fur);
-        head.position.set(-0.52, 0.82, 0);
-        dog.add(body, head);
-        dog.position.set(3.8, 0, 0);
-        parent.add(dog);
-        this.animatedProps.push({
-          update: (t) => {
-            dog.position.y = Math.abs(Math.sin(t * 6)) * 0.25;
-          },
-        });
-        break;
-      }
-      case '07-fallen-powerline': {
-        const pole = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.16, 0.2, 5.2, 8),
-          new THREE.MeshStandardMaterial({ color: 0x5c4632 })
-        );
-        pole.position.set(4.8, 2.6, -1.2);
-        parent.add(pole);
+    const barkTex = createEucalyptusBarkTexture();
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.26, 0.46, 6.2, 10),
+      new THREE.MeshStandardMaterial({ map: barkTex, roughness: 0.9 })
+    );
+    trunk.position.y = 3.1;
+    trunk.castShadow = true;
+    grp.add(trunk);
 
-        const wire = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.04, 0.04, 4.6, 6),
-          new THREE.MeshStandardMaterial({ color: 0x182028 })
-        );
-        wire.position.set(4.1, 1.8, 0);
-        wire.rotation.z = 0.65;
-        parent.add(wire);
-
-        const spark = new THREE.Mesh(
-          new THREE.OctahedronGeometry(0.32, 0),
-          new THREE.MeshBasicMaterial({ color: 0xffe066 })
-        );
-        spark.position.set(3.0, 0.35, 0.2);
-        parent.add(spark);
-        this.animatedProps.push({
-          update: (t) => {
-            spark.visible = Math.sin(t * 22) > -0.15;
-            spark.rotation.y = t * 8;
-          },
-        });
-        break;
-      }
-      case '08-school-bus-blindspot': {
-        const bus = new THREE.Group();
-        const body = new THREE.Mesh(
-          new THREE.BoxGeometry(2.2, 2.2, 7.4),
-          new THREE.MeshStandardMaterial({ color: 0xf8fafc })
-        );
-        body.position.y = 1.4;
-        body.castShadow = true;
-        const stripe = new THREE.Mesh(
-          new THREE.BoxGeometry(2.25, 0.65, 7.44),
-          new THREE.MeshStandardMaterial({ color: 0x009ed7 })
-        );
-        stripe.position.y = 0.85;
-        bus.add(body, stripe);
-        bus.position.set(5.4, 0, -1.2);
-        parent.add(bus);
-        break;
-      }
-    }
-  }
-
-  private makeMiniPropCar(colourHex: number, reverseGlow = false): THREE.Group {
-    const car = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({ color: colourHex, roughness: 0.4 });
-    const base = new THREE.Mesh(new THREE.BoxGeometry(3.8, 0.8, 1.75), mat);
-    base.position.y = 0.65;
-    base.castShadow = true;
-    const top = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.62, 1.55), mat);
-    top.position.y = 1.32;
-    car.add(base, top);
-
-    if (reverseGlow) {
-      const rev = new THREE.Mesh(
-        new THREE.BoxGeometry(0.14, 0.25, 1.4),
-        new THREE.MeshStandardMaterial({
-          color: 0xffffff,
-          emissive: 0xffffff,
-          emissiveIntensity: 2.2,
-        })
+    const leafColors = ['#4d7c47', '#3f6e40', '#5d8c52'];
+    const crowns: [number, number, number, number][] = [
+      [0, 7.1, 0, 2.2],
+      [-1.5, 6.2, 0.8, 1.65],
+      [1.6, 6.5, -0.7, 1.75],
+      [0.4, 8.2, 0.2, 1.45]
+    ];
+    crowns.forEach(([cx, cy, cz, r], i) => {
+      const leaf = new THREE.Mesh(
+        new THREE.DodecahedronGeometry(r, 1),
+        new THREE.MeshStandardMaterial({ color: leafColors[i % leafColors.length], roughness: 0.9 })
       );
-      rev.position.set(-1.92, 0.72, 0);
-      car.add(rev);
+      leaf.position.set(cx, cy, cz);
+      leaf.castShadow = true;
+      grp.add(leaf);
+    });
+
+    this.scene.add(grp);
+    return grp;
+  }
+
+  private addParkBench(x: number, z: number): void {
+    const grp = new THREE.Group();
+    grp.position.set(x, 0, z);
+    const wood = new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.8 });
+    const metal = new THREE.MeshStandardMaterial({ color: '#334155', roughness: 0.6 });
+
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.1, 2.1), wood);
+    seat.position.y = 0.52;
+    seat.castShadow = true;
+    grp.add(seat);
+
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.55, 2.1), wood);
+    back.position.set(0.32, 0.85, 0);
+    back.castShadow = true;
+    grp.add(back);
+
+    for (const lz of [-0.8, 0.8]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.65, 0.52, 0.1), metal);
+      leg.position.set(0, 0.26, lz);
+      grp.add(leg);
     }
-    return car;
+    this.scene.add(grp);
   }
 
-  private makeMiniPerson(shirtHex: number): THREE.Group {
-    const g = new THREE.Group();
-    const body = new THREE.Mesh(
-      new THREE.BoxGeometry(0.58, 1.15, 0.34),
-      new THREE.MeshStandardMaterial({ color: shirtHex })
-    );
-    body.position.y = 0.82;
-    body.castShadow = true;
-    const head = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 12, 12),
-      new THREE.MeshStandardMaterial({ color: 0xe8be98 })
-    );
-    head.position.y = 1.64;
-    g.add(body, head);
-    return g;
-  }
+  private buildJacarandaPetals(): { points: THREE.Points; basePositions: Float32Array } {
+    const count = 220;
+    const positions = new Float32Array(count * 3);
+    const base = new Float32Array(count * 3);
 
-  getStreetNameForZ(z: number): string {
-    if (z > -6) return 'Home Front Porch';
-    if (z > -56) return 'Crandon Rd / Oxford St';
-    if (z > -92) return 'Epping Station Plaza';
-    if (z > -124) return 'Pembroke St (Zebra Crossing)';
-    if (z > -162) return 'Epping Oval Parkland';
-    if (z > -195) return 'Devlins Creek Bushland Path';
-    if (z > -244) return 'Norfolk Rd — 40 km/h School Zone';
-    return 'Epping Public School Gate';
-  }
-
-  resetPlayer(): void {
-    this.playerGroup.position.set(0, 0, 0);
-    this.playerGroup.rotation.y = 0;
-    this.walkPhase = 0;
-    this.setWalkTargetIndicator(null);
-    this.setVictoryCelebration(false);
-    this.updateCamera(1);
-  }
-
-  update(dt: number, isMoving: boolean, moveDirX: number, moveDirZ: number): void {
-    this.elapsedTime += dt;
-
-    // Animate Dad & school teacher friendly waves
-    this.dadArm.rotation.z = 2.6 + Math.sin(this.elapsedTime * 5.2) * 0.32;
-    this.teacherArm.rotation.z = 2.6 + Math.sin(this.elapsedTime * 4.5 + 1) * 0.32;
-
-    // Flash NSW Zebra & 40 km/h School Zone amber beacons
-    const pulse = Math.sin(this.elapsedTime * 6.5) > 0 ? 1.85 : 0.25;
-    for (const mat of this.flashingBeacons) {
-      mat.emissiveIntensity = pulse;
+    for (let i = 0; i < count; i += 1) {
+      // Concentrate softly across Pembroke St & Oxford St
+      const onPembroke = i < 145;
+      const x = onPembroke ? -12 + Math.random() * 68 : 2 + Math.random() * 72;
+      const y = 1 + Math.random() * 11;
+      const z = onPembroke ? -36 + Math.random() * 78 : 44 + Math.random() * 34;
+      positions[i * 3] = x;
+      positions[i * 3 + 1] = y;
+      positions[i * 3 + 2] = z;
+      base[i * 3] = x;
+      base[i * 3 + 1] = y;
+      base[i * 3 + 2] = z;
     }
 
-    // Bob quest encounter diamonds & props
-    for (const m of this.questMarkers) {
-      if (m.beacon.visible) {
-        m.beacon.rotation.y = this.elapsedTime * 2.2;
-        m.beacon.position.y = 2.15 + Math.sin(this.elapsedTime * 3.4 + m.slotIndex) * 0.24;
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: '#d8b4fe',
+      size: 0.34,
+      transparent: true,
+      opacity: 0.82
+    });
+    const points = new THREE.Points(geo, mat);
+    this.scene.add(points);
+    return { points, basePositions: base };
+  }
+
+  private buildFriendlyAdult(
+    shirtColor: string,
+    pantsColor: string,
+    skinColor: string,
+    hasSunHat: boolean
+  ): { group: THREE.Group; rightArm: THREE.Group } {
+    const group = new THREE.Group();
+    const shirt = new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.7 });
+    const pants = new THREE.MeshStandardMaterial({ color: pantsColor, roughness: 0.8 });
+    const skin = new THREE.MeshStandardMaterial({ color: skinColor, roughness: 0.75 });
+
+    for (const lx of [-0.22, 0.22]) {
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.95, 0.28), pants);
+      leg.position.set(lx, 0.48, 0);
+      leg.castShadow = true;
+      group.add(leg);
+    }
+
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.98, 0.42), shirt);
+    torso.position.y = 1.42;
+    torso.castShadow = true;
+    group.add(torso);
+
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.32, 12, 10), skin);
+    head.position.y = 2.22;
+    head.castShadow = true;
+    group.add(head);
+
+    if (hasSunHat) {
+      const hatMat = new THREE.MeshStandardMaterial({ color: '#172554', roughness: 0.8 });
+      const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.55, 0.58, 0.07, 16), hatMat);
+      brim.position.y = 2.42;
+      group.add(brim);
+      const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.24, 14), hatMat);
+      crown.position.y = 2.54;
+      group.add(crown);
+    }
+
+    const leftArm = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.22), shirt);
+    leftArm.position.set(-0.5, 1.44, 0);
+    group.add(leftArm);
+
+    const rightArm = new THREE.Group();
+    rightArm.position.set(0.48, 1.76, 0);
+    const armMesh = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.72, 0.22), shirt);
+    armMesh.position.y = -0.28;
+    rightArm.add(armMesh);
+    group.add(rightArm);
+
+    return { group, rightArm };
+  }
+
+  private buildPlayerAvatar(): {
+    group: THREE.Group;
+    leftLeg: THREE.Mesh;
+    rightLeg: THREE.Mesh;
+    leftArm: THREE.Mesh;
+    rightArm: THREE.Mesh;
+    backpack: THREE.Mesh;
+  } {
+    const group = new THREE.Group();
+
+    // Soft ground contact shadow disc
+    const shadow = new THREE.Mesh(
+      new THREE.CircleGeometry(0.55, 20),
+      new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.28 })
+    );
+    shadow.rotation.x = -Math.PI / 2;
+    shadow.position.y = 0.06;
+    group.add(shadow);
+
+    const navyMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.65 });
+    const darkNavy = new THREE.MeshStandardMaterial({ color: '#172554', roughness: 0.75 });
+    const goldMat = new THREE.MeshStandardMaterial({ color: '#facc15', roughness: 0.55 });
+    const skinMat = new THREE.MeshStandardMaterial({ color: '#fed7aa', roughness: 0.72 });
+
+    // Legs
+    const legGeo = new THREE.BoxGeometry(0.22, 0.66, 0.24);
+    legGeo.translate(0, -0.33, 0);
+    const leftLeg = new THREE.Mesh(legGeo, darkNavy);
+    leftLeg.position.set(-0.16, 0.68, 0);
+    leftLeg.castShadow = true;
+    group.add(leftLeg);
+
+    const rightLeg = new THREE.Mesh(legGeo, darkNavy);
+    rightLeg.position.set(0.16, 0.68, 0);
+    rightLeg.castShadow = true;
+    group.add(rightLeg);
+
+    // Epping Public School navy & gold uniform polo torso
+    const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), navyMat);
+    torso.position.y = 1.06;
+    torso.castShadow = true;
+    group.add(torso);
+
+    const goldBand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 0.38), goldMat);
+    goldBand.position.y = 1.18;
+    group.add(goldBand);
+
+    // Bobbing school backpack (on back: -Z in local space since avatar faces +Z when heading=0)
+    const backpack = new THREE.Mesh(
+      new THREE.BoxGeometry(0.48, 0.56, 0.26),
+      new THREE.MeshStandardMaterial({ color: '#dc2626', roughness: 0.65 })
+    );
+    backpack.position.set(0, 1.24, -0.28);
+    backpack.castShadow = true;
+    group.add(backpack);
+
+    // Arms
+    const armGeo = new THREE.BoxGeometry(0.18, 0.58, 0.2);
+    armGeo.translate(0, -0.25, 0);
+    const leftArm = new THREE.Mesh(armGeo, navyMat);
+    leftArm.position.set(-0.42, 1.32, 0);
+    leftArm.castShadow = true;
+    group.add(leftArm);
+
+    const rightArm = new THREE.Mesh(armGeo, navyMat);
+    rightArm.position.set(0.42, 1.32, 0);
+    rightArm.castShadow = true;
+    group.add(rightArm);
+
+    // Head
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), skinMat);
+    head.position.y = 1.7;
+    head.castShadow = true;
+    group.add(head);
+
+    // Broad-brim navy Aussie school sun hat (No Hat, No Play!)
+    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.53, 0.06, 18), darkNavy);
+    brim.position.y = 1.88;
+    brim.castShadow = true;
+    group.add(brim);
+
+    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.29, 0.22, 14), darkNavy);
+    crown.position.y = 2.0;
+    crown.castShadow = true;
+    group.add(crown);
+
+    const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.06, 14), goldMat);
+    hatBand.position.y = 1.92;
+    group.add(hatBand);
+
+    this.scene.add(group);
+    return { group, leftLeg, rightLeg, leftArm, rightArm, backpack };
+  }
+
+  private buildBusMesh(): THREE.Group {
+    const grp = new THREE.Group();
+    const blue = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.4 });
+    const white = new THREE.MeshStandardMaterial({ color: '#f8fafc', roughness: 0.4 });
+    const glass = new THREE.MeshStandardMaterial({ color: '#bae6fd', roughness: 0.2, metalness: 0.4 });
+
+    const lower = new THREE.Mesh(new THREE.BoxGeometry(2.55, 1.25, 8.6), blue);
+    lower.position.y = 1.05;
+    lower.castShadow = true;
+    grp.add(lower);
+
+    const upper = new THREE.Mesh(new THREE.BoxGeometry(2.52, 1.35, 8.5), white);
+    upper.position.y = 2.35;
+    upper.castShadow = true;
+    grp.add(upper);
+
+    const winSide = new THREE.Mesh(new THREE.BoxGeometry(2.58, 0.9, 7.6), glass);
+    winSide.position.y = 2.32;
+    grp.add(winSide);
+
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.85 });
+    for (const wx of [-1.26, 1.26]) {
+      for (const wz of [-2.8, 2.8]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.48, 0.48, 0.3, 14), wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.48, wz);
+        grp.add(w);
       }
     }
-    for (const prop of this.animatedProps) {
-      prop.update(this.elapsedTime);
-    }
+    return grp;
+  }
 
-    // Pulse click-to-walk target ring
-    if (this.targetRing.visible) {
-      const s = 1 + Math.sin(this.elapsedTime * 6) * 0.14;
-      this.targetRing.scale.set(s, s, 1);
-    }
+  private buildTrafficVehicles(): void {
+    const carColors = ['#ef4444', '#0284c7', '#f59e0b', '#10b981', '#6366f1', '#f8fafc', '#475569'];
+    let colorIdx = 0;
 
-    // Hat bounce celebration when Dad's checklist is confirmed
-    if (this.hatBounceTimer > 0) {
-      this.hatBounceTimer = Math.max(0, this.hatBounceTimer - dt);
-      this.playerHatGroup.position.y = 1.88 + Math.sin(this.hatBounceTimer * Math.PI * 3) * 0.14;
-    } else {
-      this.playerHatGroup.position.y = 1.88;
-    }
+    for (const lane of TRAFFIC_LANES) {
+      for (let i = 0; i < lane.vehicleCount; i += 1) {
+        const isBus = Boolean(lane.allowBus && i === 0);
+        const built = isBus
+          ? this.buildDynamicBus()
+          : this.buildDynamicCar(carColors[colorIdx % carColors.length]);
+        colorIdx += 1;
 
-    // Player walking animation & smooth orientation
-    if (isMoving) {
-      this.walkPhase += dt * 11;
-      const swing = Math.sin(this.walkPhase) * 0.62;
-      this.playerLeftLeg.rotation.x = swing;
-      this.playerRightLeg.rotation.x = -swing;
-      this.playerLeftArm.rotation.x = -swing * 0.7;
-      this.playerRightArm.rotation.x = swing * 0.7;
-      this.playerGroup.position.y = Math.abs(Math.sin(this.walkPhase)) * 0.08;
+        const frac = (i + 0.35) / lane.vehicleCount;
+        const posCoord = lane.startCoord + (lane.endCoord - lane.startCoord) * frac;
 
-      // Avatar faces -Z when rotation.y === 0
-      const targetYaw = Math.atan2(-moveDirX, -moveDirZ);
-      let diff = targetYaw - this.playerGroup.rotation.y;
-      while (diff > Math.PI) diff -= Math.PI * 2;
-      while (diff < -Math.PI) diff += Math.PI * 2;
-      this.playerGroup.rotation.y += diff * Math.min(1, dt * 12);
-    } else {
-      this.playerLeftLeg.rotation.x *= 0.82;
-      this.playerRightLeg.rotation.x *= 0.82;
-      this.playerLeftArm.rotation.x *= 0.82;
-      this.playerRightArm.rotation.x *= 0.82;
-      this.playerGroup.position.y = 0;
-    }
-
-    // Victory confetti drift
-    if (this.confettiGroup.visible) {
-      this.confettiGroup.children.forEach((child, idx) => {
-        child.rotation.x += dt * 2.8;
-        child.rotation.y += dt * 3.1;
-        child.position.y -= dt * (1.2 + (idx % 3) * 0.4);
-        if (child.position.y < 0.3) {
-          child.position.y = 7.5;
+        // Mesh local forward = +Z
+        let heading = 0;
+        if (lane.axis === 'NS') {
+          heading = lane.direction === 1 ? 0 : Math.PI;
+        } else {
+          heading = lane.direction === 1 ? Math.PI / 2 : -Math.PI / 2;
         }
-      });
+        built.group.rotation.y = heading;
+
+        const x = lane.axis === 'NS' ? lane.fixedCoord : posCoord;
+        const z = lane.axis === 'NS' ? posCoord : lane.fixedCoord;
+        built.group.position.set(x, 0, z);
+        this.scene.add(built.group);
+
+        this.vehicles.push({
+          id: `${lane.id}-${i}`,
+          lane,
+          mesh: built.group,
+          wheels: built.wheels,
+          brakeLights: built.brakeLights,
+          isBus,
+          posCoord,
+          currentSpeed: lane.speed,
+          braking: false,
+          x,
+          z,
+          heading,
+          halfLen: isBus ? 4.35 : 2.15,
+          halfWidth: isBus ? 1.3 : 1.02
+        });
+      }
+    }
+  }
+
+  private buildDynamicCar(colorHex: string): {
+    group: THREE.Group;
+    wheels: THREE.Mesh[];
+    brakeLights: THREE.Mesh[];
+  } {
+    const group = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({
+      color: colorHex,
+      roughness: 0.35,
+      metalness: 0.22
+    });
+    const glass = new THREE.MeshStandardMaterial({
+      color: '#bae6fd',
+      roughness: 0.15,
+      metalness: 0.45
+    });
+
+    // Main sculpted lower body (forward is +Z)
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(1.98, 0.72, 4.18), paint);
+    chassis.position.y = 0.68;
+    chassis.castShadow = true;
+    chassis.receiveShadow = true;
+    group.add(chassis);
+
+    // Sloped cabin
+    const cabin = new THREE.Mesh(new THREE.BoxGeometry(1.74, 0.68, 2.2), paint);
+    cabin.position.set(0, 1.34, -0.18);
+    cabin.castShadow = true;
+    group.add(cabin);
+
+    const windshield = new THREE.Mesh(new THREE.BoxGeometry(1.76, 0.5, 1.92), glass);
+    windshield.position.set(0, 1.34, -0.16);
+    group.add(windshield);
+
+    // Glowing front headlights (+Z)
+    const headMat = new THREE.MeshStandardMaterial({
+      color: '#fef9c3',
+      emissive: '#fef08a',
+      emissiveIntensity: 0.9
+    });
+    for (const hx of [-0.66, 0.66]) {
+      const hl = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.08), headMat);
+      hl.position.set(hx, 0.74, 2.1);
+      group.add(hl);
     }
 
-    this.updateCamera(dt);
+    // Glowing RED rear brake lights (-Z)
+    const brakeLights: THREE.Mesh[] = [];
+    for (const bx of [-0.68, 0.68]) {
+      const bMat = new THREE.MeshStandardMaterial({
+        color: '#7f1d1d',
+        emissive: '#ef4444',
+        emissiveIntensity: 0.25
+      });
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.22, 0.09), bMat);
+      bl.position.set(bx, 0.76, -2.1);
+      group.add(bl);
+      brakeLights.push(bl);
+    }
+
+    // Spinning wheels
+    const wheels: THREE.Mesh[] = [];
+    const tireMat = new THREE.MeshStandardMaterial({ color: '#111827', roughness: 0.85 });
+    for (const wx of [-0.98, 0.98]) {
+      for (const wz of [-1.28, 1.28]) {
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.38, 0.38, 0.26, 14), tireMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.38, wz);
+        group.add(w);
+        wheels.push(w);
+      }
+    }
+
+    return { group, wheels, brakeLights };
   }
 
-  private updateCamera(dt: number): void {
-    const p = this.playerGroup.position;
-    // Warm, readable quarter-view isometric follow camera
-    const desiredPos = new THREE.Vector3(p.x * 0.55 + 12.5, 16.5, p.z + 15.5);
-    const lerpFactor = Math.min(1, dt * 6.5);
-    this.camera.position.lerp(desiredPos, lerpFactor);
-    this.camera.lookAt(p.x * 0.45, 1.0, p.z - 4.2);
-  }
-
-  render(): void {
-    this.renderer.render(this.scene, this.camera);
+  private buildDynamicBus(): {
+    group: THREE.Group;
+    wheels: THREE.Mesh[];
+    brakeLights: THREE.Mesh[];
+  } {
+    const group = this.buildBusMesh();
+    const brakeLights: THREE.Mesh[] = [];
+    for (const bx of [-0.9, 0.9]) {
+      const bMat = new THREE.MeshStandardMaterial({
+        color: '#7f1d1d',
+        emissive: '#ef4444',
+        emissiveIntensity: 0.25
+      });
+      const bl = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.26, 0.1), bMat);
+      bl.position.set(bx, 0.95, -4.32);
+      group.add(bl);
+      brakeLights.push(bl);
+    }
+    return { group, wheels: [], brakeLights };
   }
 }

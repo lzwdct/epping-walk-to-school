@@ -1,38 +1,19 @@
-# Epping Safe Walk 🏫🇦🇺
+# Epping Safe Walk to School (Epping NSW 2121)
 
-An interactive 3D single-player educational road and child safety walking game set on a sunny morning in **Epping, Sydney NSW 2121** — walking from home to **Epping Public School (2–16 Norfolk Rd, Epping NSW 2121)**.
+A sunlit 3D quarter-view Three.js + TypeScript educational walking-to-school road safety game set along the real multi-turn route in **Epping, Sydney NSW 2121** — from **Home (Oxford St East)** to **Epping Public School (2–16 Norfolk Rd, Epping NSW 2121)**.
 
-Built 100% in Australian English on the Google stack (**Vite + TypeScript + Three.js**, **Google Veo 3.1** cutscene pipeline, and **Firebase Hosting**).
+## Highlights
 
-## Features
+- **Authentic Epping NSW 2121 Multi-Turn Street Geometry**:
+  - **Home (Crandon Rd / Oxford St East)**: Sydney red-brick Federation house, terracotta roof, timber verandah, picket fence, gum & jacaranda garden, and 3D Dad waving on the porch (`00-dad-checklist`).
+  - **Leg 1 — Oxford St Westbound**: Leafy residences, reversing driveway ute hazard, Oxford St Shops & Epping Library, live **Unmarked Side-Street Crossing** with Australian left-hand drive cars, and **Epping Station (M1 / T9)** elevated rail corridor with an animated Sydney Metro train.
+  - **Leg 2 — Pembroke St**: Station plaza, blooming purple Jacarandas with drifting petals, and **Pembroke St Zebra Crossing** with flashing amber Belisha beacons, `"LOOK RIGHT / LOOK LEFT"` markings, and cars that smoothly brake with glowing red brake lights to a complete stop.
+  - **Leg 3 — Epping Oval & Devlins Creek**: Mowed Epping Oval cricket pitch & pavilion on the right, swaying mottled-bark Sydney eucalyptus bushland, creek shimmer, long grass verge, and a circling 3D Australian magpie overhead.
+  - **Leg 4 — Norfolk Rd 40 km/h NSW School Zone**: Flashing fluorescent `40 SCHOOL ZONE` signs, blue-and-white Sydney NSW School Bus, **Supervised School Zebra Crossing** with animated Lollipop Crossing Supervisor, and **Epping Public School** with twin Australian & NSW flags, waving teacher, and victory confetti.
+- **Live Google-Maps-Style Epping Minimap HUD**: Real-time street labels, green parks, rail corridor, zebra crossings, golden vs green quest pins, moving traffic dots, and pulsing player directional arrow.
+- **Cinematic `<video>` Cutscene Pipeline**: Preloads `/assets/cutscenes/<id>.mp4` with fullscreen theatre playback, subtitles, mute/unmute, progress bar, and Skip (`ESC`), strictly holding the choice modal hidden until playback ends or Skip is pressed. Automatically falls back to an animated storyboard + `en-AU` Web Speech if an MP4 is not yet installed.
 
-- **Stylised Epping NSW 2121 3D World**: Red-brick Aussie federation homes, pale-bark eucalyptus gum trees, blooming purple jacarandas, Epping Station Plaza, Epping Oval parkland, Devlins Creek bushland path, Sydney bus shelter, flashing 40 km/h NSW School Zone signs, and the welcoming **Epping Public School** gate.
-- **Authentic Australian Left-Hand Drive Traffic & Zebra Crossings**:
-  - **Crandon Rd / Oxford St (Unmarked Local Road)**: Cars do **not** stop automatically — players must *Stop, Look Right, Left, Right, Listen, Think* and wait for a clear gap.
-  - **Pembroke St (Zebra Crossing)**: Walking onto the white stripes makes oncoming vehicles smoothly decelerate and come to a full stop. Crossing away from the stripes risks oncoming traffic!
-  - **Norfolk Rd (40 km/h School Zone + Zebra Crossing)**: Slower school-zone traffic with NSW dragon's teeth road markings right outside school.
-- **Dad's Morning Checklist (`00-dad-checklist`)**: Step off the front porch to check off your lunchbox, drink bottle, school bag, and broad-brim sun hat (*No Hat, No Play!*).
-- **8 Research-Backed Australian Child Safety Challenges (6 Randomised Each Run)**:
-  1. `01-stranger-lure` — Stranger asking a child for help near Epping shops
-  2. `02-magpie-swoop` — Springtime swooping Australian magpie near Epping Oval
-  3. `03-driveway-reversing` — Car reversing out of a suburban driveway
-  4. `04-fake-pickup` — *"Your Dad sent me to pick you up!"* (Family Safe Word)
-  5. `05-brown-snake` — Eastern Brown Snake beside Devlins Creek long grass
-  6. `06-loose-dog` — Unfamiliar off-leash barking dog (*Stand Still Like a Tree*)
-  7. `07-fallen-powerline` — Live sagging powerline after a Sydney storm
-  8. `08-school-bus-blindspot` — Waiting for a Norfolk Rd school bus to pull away before crossing
-- **Hybrid Veo 3.1 + Animated Storybook Cutscene Player**:
-  - Automatically plays `/assets/cutscenes/<id>.mp4` when Veo MP4 clips are present.
-  - Seamlessly falls back to bespoke animated 2D Canvas storybook cutscenes with subtitles and optional `en-AU` Web Speech API narration when MP4s are not yet generated — 100% playable out of the box!
-- **Mastery Loop**: Any single unsafe choice or traffic mistake opens a supportive **NSW Safety Lesson** and restarts from Home with a fresh randomised quest lineup.
-
-## Controls
-
-- **Keyboard**: `WASD` or `Arrow Keys` to walk along the footpath.
-- **Mouse / Touch (Desktop & iPad)**: Click or tap anywhere on the ground to walk there.
-- **Cutscenes**: Click **Skip (ESC)** or press `ESC` at any time; toggle Aussie voice narration or music in the top-right HUD.
-
-## Local Development
+## Local Development & Build
 
 ```bash
 cd client
@@ -40,46 +21,22 @@ npm install
 npm run dev
 ```
 
-Open the local Vite URL printed in your terminal (default `http://localhost:5173`).
-
-### Production Build Check
+Production TypeScript check & Vite bundle:
 
 ```bash
 cd client
+npx tsc --noEmit
 npm run build
 ```
 
-## Generating Veo 3.1 Cutscenes (Optional)
+## Google Flow (Veo 3) Video Cutscenes
 
-The game works immediately with built-in animated cutscenes. To upgrade any or all of the 9 scenes to real **Google Veo 3.1** MP4 videos:
-
-1. **Preview prompts & estimated cost (no API calls):**
-   ```bash
-   python3 tools/assets/generate_veo_cutscenes.py --dry-run
-   ```
-2. **Generate via Gemini API:**
-   ```bash
-   export GEMINI_API_KEY="your-gemini-api-key"
-   python3 tools/assets/generate_veo_cutscenes.py --model veo-3.1-lite-generate-001
-   ```
-3. **Or generate via Vertex AI:**
-   ```bash
-   export GCP_PROJECT_ID="your-gcp-project-id"
-   python3 tools/assets/generate_veo_cutscenes.py --backend vertex --model veo-3.1-fast-generate-001
-   ```
-4. **Or compress clips downloaded manually from Google Flow:**
-   Drop clips named `00-dad-checklist.mp4` .. `08-school-bus-blindspot.mp4` into `client/public/assets/cutscenes/` and run:
-   ```bash
-   ./tools/assets/optimize_video.sh
-   ```
-
-## Deploying to Firebase Hosting
+See [GOOGLE_FLOW_PROMPTS.md](./GOOGLE_FLOW_PROMPTS.md) for Korean + English instructions and all 9 ready-to-copy Veo 3 prompts, then run:
 
 ```bash
-cp .firebaserc.example .firebaserc
-# Edit .firebaserc with your Firebase project ID
-cd client && npm run build && cd ..
-firebase deploy --only hosting
+./tools/assets/import_flow_videos.sh
 ```
 
-`firebase.json` is pre-configured with `public: "client/dist"`, SPA rewrites, and immutable 1-year `Cache-Control` headers for `/assets/**`.
+## Firebase Hosting
+
+Configured for Firebase project `wdct-game-studio-syd` / site `wdct-epping-safe-walk` (`firebase.json` & `.firebaserc`) with immutable 1-year caching on `/assets/**`.

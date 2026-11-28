@@ -1,552 +1,600 @@
 import * as THREE from 'three';
-import { SoundEngine } from './audio';
+import { gameAudio } from './audio';
 import { CutscenePlayer } from './cutscene';
 import {
-  createRandomisedQuestRun,
-  DAD_CHECKLIST_CUTSCENE,
-  questToCutsceneDescriptor,
-} from './quests';
-import './styles.css';
-import { TrafficSystem } from './traffic';
-import type { ActiveQuestSlot, FailLesson, GamePhase, SafetyQuest } from './types';
-import {
-  EppingWorld,
-  SCHOOL_GATE_Z,
-  WALK_MAX_X,
-  WALK_MAX_Z,
-  WALK_MIN_X,
-  WALK_MIN_Z,
-} from './world';
+  clampToWalkable,
+  getLegLabelForPos,
+  HOME_FACING,
+  HOME_SPAWN,
+  SCHOOL_GOAL_BOX
+} from './mapData';
+import { EppingMinimap } from './minimap';
+import { DAD_CHECKLIST_SCENARIO, pickRunQuests } from './scenarios';
+import type {
+  ActiveQuestState,
+  GamePhase,
+  ScenarioChoice,
+  ScenarioDef,
+  Vec2
+} from './types';
+import { EppingWorld } from './world';
 
-const WALK_SPEED_MPS = 6.2;
-const DAD_TRIGGER_Z = -4.5;
-
-function byId<T extends HTMLElement>(id: string): T {
-  const el = document.getElementById(id);
-  if (!el) throw new Error(`Missing required DOM element: #${id}`);
-  return el as T;
-}
-
-class EppingSafeWalkGame {
+class EppingWalkGame {
   private readonly world: EppingWorld;
-  private readonly traffic: TrafficSystem;
-  private readonly sound = new SoundEngine();
+  private readonly minimap: EppingMinimap;
   private readonly cutscene: CutscenePlayer;
 
-  // DOM references
-  private readonly startScreen = byId<HTMLElement>('start-screen');
-  private readonly hud = byId<HTMLElement>('hud');
-  private readonly streetNameEl = byId<HTMLElement>('hud-street-name');
-  private readonly distanceEl = byId<HTMLElement>('hud-distance');
-  private readonly progressFillEl = byId<HTMLElement>('hud-progress-fill');
-  private readonly progressMarkerEl = byId<HTMLElement>('hud-progress-marker');
-  private readonly questCountEl = byId<HTMLElement>('hud-quest-count');
-  private readonly attemptEl = byId<HTMLElement>('hud-attempt');
-  private readonly alertEl = byId<HTMLElement>('hud-alert');
-  private readonly alertIconEl = byId<HTMLElement>('hud-alert-icon');
-  private readonly alertTextEl = byId<HTMLElement>('hud-alert-text');
-  private readonly badgesTrayEl = byId<HTMLElement>('hud-badges');
-  private readonly toastEl = byId<HTMLElement>('toast');
+  // HUD & Modal DOM elements
+  private readonly startOverlay: HTMLElement;
+  private readonly hudRoot: HTMLElement;
+  private readonly legBadgeEl: HTMLElement;
+  private readonly questCounterEl: HTMLElement;
+  private readonly crossingBannerEl: HTMLElement;
+  private readonly toastEl: HTMLElement;
 
-  private readonly choiceModal = byId<HTMLElement>('choice-modal');
-  private readonly choiceCategoryEl = byId<HTMLElement>('choice-category');
-  private readonly choiceTitleEl = byId<HTMLElement>('choice-title');
-  private readonly choicePromptEl = byId<HTMLElement>('choice-prompt');
-  private readonly choiceButtonsEl = byId<HTMLElement>('choice-buttons');
+  private readonly choiceModal: HTMLElement;
+  private readonly choiceBadgeEl: HTMLElement;
+  private readonly choiceTitleEl: HTMLElement;
+  private readonly choiceQuestionEl: HTMLElement;
+  private readonly choiceListEl: HTMLElement;
 
-  private readonly failModal = byId<HTMLElement>('fail-modal');
-  private readonly failTitleEl = byId<HTMLElement>('fail-title');
-  private readonly failReasonEl = byId<HTMLElement>('fail-reason');
-  private readonly failRuleEl = byId<HTMLElement>('fail-rule');
+  private readonly lessonModal: HTMLElement;
+  private readonly lessonTitleEl: HTMLElement;
+  private readonly lessonBodyEl: HTMLElement;
 
-  private readonly victoryModal = byId<HTMLElement>('victory-modal');
-  private readonly victoryTimeEl = byId<HTMLElement>('victory-time');
-  private readonly victoryAttemptsEl = byId<HTMLElement>('victory-attempts');
-  private readonly victoryBadgeCountEl = byId<HTMLElement>('victory-badge-count');
-  private readonly victoryBadgesEl = byId<HTMLElement>('victory-badges');
+  private readonly victoryModal: HTMLElement;
+  private readonly victoryTimeEl: HTMLElement;
+  private readonly victoryBadgesEl: HTMLElement;
 
-  private readonly btnToggleAudio = byId<HTMLButtonElement>('btn-toggle-audio');
-  private readonly btnToggleVoice = byId<HTMLButtonElement>('btn-toggle-voice');
+  private readonly muteHudBtn: HTMLButtonElement;
 
   // Game State
   private phase: GamePhase = 'title';
-  private activeQuests: ActiveQuestSlot[] = [];
-  private earnedBadges: SafetyQuest[] = [];
-  private dadChecklistDone = false;
-  private dadChecklistActive = false;
-  private attempts = 1;
-  private runElapsedSec = 0;
+  private playerPos: Vec2 = { ...HOME_SPAWN };
+  private playerHeading = HOME_FACING;
+  private clickTarget: Vec2 | null = null;
+  private readonly pressedKeys = new Set<string>();
 
-  // Input State
-  private readonly keysPressed = new Set<string>();
-  private walkTarget: THREE.Vector3 | null = null;
-  private readonly raycaster = new THREE.Raycaster();
-  private readonly groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-  private toastTimeout: number | null = null;
-  private lastFrameTime = performance.now();
+  private checklistDone = false;
+  private activeQuests: ActiveQuestState[] = [];
+  private activeScenario: ScenarioDef | null = null;
+
+  private runElapsedSec = 0;
+  private totalClockSec = 0;
+  private stepSoundTimer = 0;
+  private toastTimer = 0;
+  private lastFrameMs = performance.now();
+
+  private readonly camForward = new THREE.Vector3();
+  private readonly camRight = new THREE.Vector3();
+  private readonly worldUp = new THREE.Vector3(0, 1, 0);
 
   constructor() {
-    const container = byId<HTMLElement>('canvas-container');
-    this.world = new EppingWorld(container);
-    this.traffic = new TrafficSystem(this.world.scene);
-    this.cutscene = new CutscenePlayer(
-      {
-        overlay: byId<HTMLElement>('cutscene-overlay'),
-        tag: byId<HTMLElement>('cutscene-tag'),
-        speaker: byId<HTMLElement>('cutscene-speaker'),
-        subtitle: byId<HTMLElement>('cutscene-subtitle'),
-        video: byId<HTMLVideoElement>('cutscene-video'),
-        canvas: byId<HTMLCanvasElement>('cutscene-canvas'),
-        progressBar: byId<HTMLElement>('cutscene-progress-bar'),
-        skipBtn: byId<HTMLButtonElement>('btn-cutscene-skip'),
-        voiceBtn: byId<HTMLButtonElement>('btn-cutscene-voice'),
-      },
-      this.sound
+    const viewport = this.requireEl('game-viewport');
+    this.world = new EppingWorld(viewport);
+    this.minimap = new EppingMinimap(
+      this.requireEl('minimap-canvas') as HTMLCanvasElement
     );
+    this.cutscene = new CutscenePlayer();
+
+    this.startOverlay = this.requireEl('start-overlay');
+    this.hudRoot = this.requireEl('hud-root');
+    this.legBadgeEl = this.requireEl('hud-leg-label');
+    this.questCounterEl = this.requireEl('hud-quest-count');
+    this.crossingBannerEl = this.requireEl('crossing-banner');
+    this.toastEl = this.requireEl('hud-toast');
+
+    this.choiceModal = this.requireEl('choice-modal');
+    this.choiceBadgeEl = this.requireEl('choice-badge');
+    this.choiceTitleEl = this.requireEl('choice-title');
+    this.choiceQuestionEl = this.requireEl('choice-question');
+    this.choiceListEl = this.requireEl('choice-buttons');
+
+    this.lessonModal = this.requireEl('lesson-modal');
+    this.lessonTitleEl = this.requireEl('lesson-title');
+    this.lessonBodyEl = this.requireEl('lesson-body');
+
+    this.victoryModal = this.requireEl('victory-modal');
+    this.victoryTimeEl = this.requireEl('victory-time');
+    this.victoryBadgesEl = this.requireEl('victory-badges');
+
+    this.muteHudBtn = this.requireEl('hud-mute-btn') as HTMLButtonElement;
 
     this.bindEvents();
-    this.setupNewRun(false);
-    this.animate(performance.now());
+    this.cutscene.preloadAll();
+    this.setupFreshRun();
+
+    requestAnimationFrame(this.loop);
+  }
+
+  private requireEl(id: string): HTMLElement {
+    const el = document.getElementById(id);
+    if (!el) throw new Error(`Missing DOM element #${id}`);
+    return el;
   }
 
   private bindEvents(): void {
-    window.addEventListener('resize', () => {
-      const container = byId<HTMLElement>('canvas-container');
-      this.world.resize(container.clientWidth, container.clientHeight);
+    this.requireEl('start-game-btn').addEventListener('click', () => {
+      gameAudio.unlock();
+      this.startOverlay.classList.add('hidden');
+      this.hudRoot.classList.remove('hidden');
+      this.phase = 'walking';
+      this.showToast("Walk down the front path to check in with Dad on the verandah!", 4.5);
+    });
+
+    this.requireEl('lesson-restart-btn').addEventListener('click', () => {
+      gameAudio.unlock();
+      this.lessonModal.classList.add('hidden');
+      this.setupFreshRun();
+      this.phase = 'walking';
+      this.showToast('Back at Home! Let’s practise walking safely to Epping Public School.', 4.0);
+    });
+
+    this.requireEl('victory-replay-btn').addEventListener('click', () => {
+      gameAudio.unlock();
+      this.victoryModal.classList.add('hidden');
+      this.world.clearConfetti();
+      this.setupFreshRun();
+      this.phase = 'walking';
+      this.showToast('New Epping Safety Walk! 6 fresh random safety quests await!', 4.2);
+    });
+
+    this.muteHudBtn.addEventListener('click', () => {
+      gameAudio.muted = !gameAudio.muted;
+      if (this.cutscene.isMuted() !== gameAudio.muted) {
+        this.cutscene.toggleMute();
+      }
+      this.muteHudBtn.textContent = gameAudio.muted ? '🔇' : '🔊';
+    });
+
+    this.requireEl('zoom-in-btn').addEventListener('click', () => {
+      this.world.adjustZoom(-0.12);
+    });
+    this.requireEl('zoom-out-btn').addEventListener('click', () => {
+      this.world.adjustZoom(0.12);
     });
 
     window.addEventListener('keydown', (e) => {
-      const code = e.code;
-      if (
-        code === 'KeyW' ||
-        code === 'KeyA' ||
-        code === 'KeyS' ||
-        code === 'KeyD' ||
-        code === 'ArrowUp' ||
-        code === 'ArrowDown' ||
-        code === 'ArrowLeft' ||
-        code === 'ArrowRight'
-      ) {
-        if (this.phase === 'playing') {
+      const k = e.key.toLowerCase();
+      if (['w', 'a', 's', 'd', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(k)) {
+        if (this.phase === 'walking') {
           e.preventDefault();
-          this.keysPressed.add(code);
-          this.walkTarget = null;
-          this.world.setWalkTargetIndicator(null);
+          this.pressedKeys.add(k);
+          this.clickTarget = null;
         }
       }
     });
 
     window.addEventListener('keyup', (e) => {
-      this.keysPressed.delete(e.code);
+      this.pressedKeys.delete(e.key.toLowerCase());
     });
 
     window.addEventListener('blur', () => {
-      this.keysPressed.clear();
+      this.pressedKeys.clear();
     });
 
-    // Click / Tap-to-Walk on desktop & iPad/mobile
-    this.world.renderer.domElement.addEventListener('pointerdown', (e) => {
-      if (this.phase !== 'playing') return;
-      this.sound.unlock();
-      const rect = this.world.renderer.domElement.getBoundingClientRect();
-      const ndc = new THREE.Vector2(
-        ((e.clientX - rect.left) / rect.width) * 2 - 1,
-        -((e.clientY - rect.top) / rect.height) * 2 + 1
-      );
-      this.raycaster.setFromCamera(ndc, this.world.camera);
-      const hit = new THREE.Vector3();
-      if (this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
-        hit.x = THREE.MathUtils.clamp(hit.x, WALK_MIN_X, WALK_MAX_X);
-        hit.z = THREE.MathUtils.clamp(hit.z, WALK_MIN_Z, WALK_MAX_Z);
-        hit.y = 0;
-        this.walkTarget = hit;
-        this.world.setWalkTargetIndicator(hit);
-      }
+    const canvas = this.world.renderer.domElement;
+    canvas.addEventListener('pointerdown', (e) => {
+      if (this.phase !== 'walking') return;
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      gameAudio.unlock();
+      const raw = this.world.screenToGround(e.clientX, e.clientY);
+      if (!raw) return;
+      const clamped = clampToWalkable(raw.x, raw.z);
+      this.clickTarget = clamped;
+      this.world.showClickRipple(clamped);
     });
 
-    byId<HTMLButtonElement>('btn-start-game').addEventListener('click', () => {
-      this.sound.unlock();
-      this.startScreen.classList.add('hidden');
-      this.hud.classList.remove('hidden');
-      this.phase = 'playing';
-      void this.cutscene.preload('00-dad-checklist');
-      this.showToast("Step off the front porch to check in with Dad before walking to school!", 'info');
-    });
-
-    byId<HTMLButtonElement>('btn-restart-home').addEventListener('click', () => {
-      this.failModal.classList.add('hidden');
-      this.attempts += 1;
-      this.setupNewRun(true);
-      this.phase = 'playing';
-      this.sound.fadeBgm(false);
-    });
-
-    byId<HTMLButtonElement>('btn-play-again').addEventListener('click', () => {
-      this.victoryModal.classList.add('hidden');
-      this.attempts = 1;
-      this.setupNewRun(true);
-      this.phase = 'playing';
-      this.sound.fadeBgm(false);
-    });
-
-    this.btnToggleAudio.addEventListener('click', () => {
-      this.sound.unlock();
-      const muted = this.sound.toggleMute();
-      this.btnToggleAudio.textContent = muted ? '🔇' : '🔊';
-      this.btnToggleAudio.classList.toggle('muted', muted);
-    });
-
-    this.btnToggleVoice.addEventListener('click', () => {
-      const enabled = this.sound.toggleVoice();
-      this.btnToggleVoice.textContent = enabled ? '🗣️' : '🔕';
-      this.btnToggleVoice.classList.toggle('muted', !enabled);
-      this.cutscene.syncVoiceButton(enabled);
-    });
+    canvas.addEventListener(
+      'wheel',
+      (e) => {
+        if (this.phase !== 'walking') return;
+        e.preventDefault();
+        this.world.adjustZoom(e.deltaY > 0 ? 0.08 : -0.08);
+      },
+      { passive: false }
+    );
   }
 
-  private setupNewRun(showFreshToast: boolean): void {
-    this.keysPressed.clear();
-    this.walkTarget = null;
-    this.dadChecklistDone = false;
-    this.dadChecklistActive = false;
+  private setupFreshRun(): void {
+    this.playerPos = { ...HOME_SPAWN };
+    this.playerHeading = HOME_FACING;
+    this.clickTarget = null;
+    this.pressedKeys.clear();
+    this.checklistDone = false;
+    this.activeScenario = null;
     this.runElapsedSec = 0;
-    this.earnedBadges = [];
-    this.activeQuests = createRandomisedQuestRun();
 
-    this.world.resetPlayer();
-    this.world.setGearPacked(true);
-    this.world.setQuestMarkers(this.activeQuests);
-    this.traffic.reset();
+    // Ensure all modals are strictly hidden
+    this.choiceModal.classList.add('hidden');
+    this.lessonModal.classList.add('hidden');
+    this.victoryModal.classList.add('hidden');
 
-    this.setChecklistUi(false);
-    this.badgesTrayEl.innerHTML = '';
-    this.alertEl.classList.add('hidden');
-    this.updateHud();
+    // Pick 6 random quests out of the 8 Epping quests in geographic order
+    this.activeQuests = pickRunQuests().map((scenario) => ({
+      scenario,
+      completed: false
+    }));
 
-    void this.cutscene.preload('00-dad-checklist');
-    if (showFreshToast) {
-      this.showToast('Fresh walk started with 6 randomised safety challenges! Step out to chat with Dad.', 'info');
-    }
+    this.world.setPlayerTransform(this.playerPos, this.playerHeading, false, 0);
+    this.world.snapCameraTo(this.playerPos);
+    this.world.syncQuestBeacons(this.activeQuests);
+    this.updateHudCounters();
   }
 
-  private setChecklistUi(checked: boolean): void {
-    const ids = ['chk-lunchbox', 'chk-water', 'chk-bag', 'chk-hat'];
-    for (const id of ids) {
-      const li = byId<HTMLElement>(id);
-      li.classList.toggle('checked', checked);
-      const box = li.querySelector('.chk-box');
-      if (box) box.textContent = checked ? '✅' : '☐';
-    }
+  private updateHudCounters(): void {
+    const done = this.activeQuests.filter((q) => q.completed).length;
+    this.questCounterEl.textContent = `${done} / ${this.activeQuests.length} Safety Quests`;
+    this.legBadgeEl.textContent = getLegLabelForPos(this.playerPos);
   }
 
-  private showToast(message: string, style: 'success' | 'info' = 'success'): void {
-    if (this.toastTimeout !== null) {
-      window.clearTimeout(this.toastTimeout);
-    }
-    this.toastEl.textContent = message;
-    this.toastEl.classList.remove('hidden', 'info');
-    if (style === 'info') {
-      this.toastEl.classList.add('info');
-    }
-    this.toastTimeout = window.setTimeout(() => {
-      this.toastEl.classList.add('hidden');
-      this.toastTimeout = null;
-    }, 4200);
+  private showToast(msg: string, durationSec = 3.6): void {
+    this.toastEl.textContent = msg;
+    this.toastEl.classList.remove('hidden');
+    this.toastTimer = durationSec;
   }
 
-  private async triggerDadChecklist(): Promise<void> {
-    this.dadChecklistActive = true;
-    this.phase = 'cutscene';
-    this.keysPressed.clear();
-    this.walkTarget = null;
-    this.world.setWalkTargetIndicator(null);
+  private readonly loop = (nowMs: number): void => {
+    const dt = Math.min(0.05, Math.max(0.001, (nowMs - this.lastFrameMs) / 1000));
+    this.lastFrameMs = nowMs;
+    this.totalClockSec += dt;
 
-    await this.cutscene.play(DAD_CHECKLIST_CUTSCENE);
+    if (this.toastTimer > 0) {
+      this.toastTimer -= dt;
+      if (this.toastTimer <= 0) {
+        this.toastEl.classList.add('hidden');
+      }
+    }
 
-    this.phase = 'choice';
-    this.choiceCategoryEl.textContent = "Dad's Morning Checklist";
-    this.choiceTitleEl.textContent = 'Are You Packed & Ready for School?';
-    this.choicePromptEl.textContent =
-      'Have you got your lunchbox, drink bottle, school bag, and broad-brim school hat? Remember: No Hat, No Play!';
+    let isMoving = false;
+    if (this.phase === 'walking') {
+      this.runElapsedSec += dt;
+      isMoving = this.updatePlayerMovement(dt);
+      this.updateHudCounters();
+      this.checkScenarioTriggers();
+      this.checkSchoolGateGoal();
+    }
 
-    this.choiceButtonsEl.innerHTML = '';
-    const options = [
-      {
-        label: "Yes, Dad! I've got everything!",
-        action: () => {
-          this.choiceModal.classList.add('hidden');
-          this.dadChecklistDone = true;
-          this.dadChecklistActive = false;
-          this.setChecklistUi(true);
-          this.world.setGearPacked(true);
-          this.sound.playSuccessChime();
-          this.sound.fadeBgm(false);
-          this.phase = 'playing';
-          this.showToast('All packed! Lunchbox, drink bottle, bag & sun hat checked. Have a safe walk, mate!');
-        },
-      },
-      {
-        label: 'Oops, no! I forgot something!',
-        action: () => {
-          this.choiceModal.classList.add('hidden');
-          this.dadChecklistActive = false;
-          this.sound.fadeBgm(false);
-          // Briefly dash back to porch and equip hat + bag cleanly
-          this.world.playerGroup.position.set(0, 0, 0.8);
-          this.world.setGearPacked(false);
-          this.phase = 'playing';
-          this.showToast("Good catch! Let's dash back inside and pack your gear properly.", 'info');
-          window.setTimeout(() => {
-            this.world.setGearPacked(true);
-            this.sound.playSuccessChime();
-            this.showToast('Hat & backpack packed! Step back out onto the footpath when you are ready.');
-          }, 750);
-        },
-      },
-    ];
+    this.world.setPlayerTransform(this.playerPos, this.playerHeading, isMoving, dt);
 
-    options.forEach((opt, idx) => {
-      const btn = document.createElement('button');
-      btn.className = 'choice-btn';
-      btn.innerHTML = `<span class="choice-letter">${idx === 0 ? 'A' : 'B'}</span><span>${opt.label}</span>`;
-      btn.addEventListener('click', opt.action);
-      this.choiceButtonsEl.appendChild(btn);
+    const simulateTraffic = this.phase === 'walking' || this.phase === 'title';
+    const worldStep = this.world.update(
+      dt,
+      this.playerPos,
+      this.playerHeading,
+      simulateTraffic
+    );
+
+    // Update road crossing alert banner
+    this.updateCrossingBanner(worldStep.activeCrossingId);
+
+    // Handle live vehicle collision on roadway
+    if (this.phase === 'walking' && worldStep.hitByVehicle) {
+      this.triggerSafetyLesson(
+        'Whoa! Stop, Look, Listen, Think!',
+        'You stepped onto the road in front of a moving vehicle! In Australia cars drive on the LEFT — always stop one step back from the kerb, look RIGHT, look LEFT, look RIGHT again, and cross only when every lane is completely clear or stopped.'
+      );
+    }
+
+    // Update live Google-Maps-style Epping minimap
+    this.minimap.render({
+      playerPos: this.playerPos,
+      playerHeading: this.playerHeading,
+      activeQuests: this.activeQuests,
+      checklistDone: this.checklistDone,
+      vehicles: worldStep.vehicles,
+      trainZ: this.world.trainZ,
+      elapsedSec: this.totalClockSec
     });
 
-    this.choiceModal.classList.remove('hidden');
-  }
+    requestAnimationFrame(this.loop);
+  };
 
-  private async triggerSafetyQuest(slot: ActiveQuestSlot): Promise<void> {
-    slot.triggered = true;
-    this.phase = 'cutscene';
-    this.keysPressed.clear();
-    this.walkTarget = null;
-    this.world.setWalkTargetIndicator(null);
+  private updatePlayerMovement(dt: number): boolean {
+    let moveX = 0;
+    let moveZ = 0;
 
-    await this.cutscene.play(questToCutsceneDescriptor(slot.quest));
-
-    this.phase = 'choice';
-    this.choiceCategoryEl.textContent = `Safety Challenge • ${slot.quest.badgeIcon} ${slot.quest.title}`;
-    this.choiceTitleEl.textContent = 'What Should You Do?';
-    this.choicePromptEl.textContent = slot.quest.promptQuestion;
-
-    const options = [
-      { text: slot.quest.safeChoice, safe: true },
-      { text: slot.quest.unsafeChoice, safe: false },
-    ];
-    // Randomise button order each time so kids genuinely read both options
-    if (Math.random() < 0.5) {
-      options.reverse();
-    }
-
-    this.choiceButtonsEl.innerHTML = '';
-    options.forEach((opt, idx) => {
-      const btn = document.createElement('button');
-      btn.className = 'choice-btn';
-      btn.innerHTML = `<span class="choice-letter">${idx === 0 ? 'A' : 'B'}</span><span>${opt.text}</span>`;
-      btn.addEventListener('click', () => {
-        this.choiceModal.classList.add('hidden');
-        if (opt.safe) {
-          slot.completed = true;
-          this.earnedBadges.push(slot.quest);
-          this.world.markQuestCompleted(slot.slotIndex);
-          this.addBadgeChip(slot.quest);
-          this.sound.playSuccessChime();
-          this.sound.fadeBgm(false);
-          this.phase = 'playing';
-          this.updateHud();
-          this.showToast(`${slot.quest.badgeIcon} ${slot.quest.safeFeedback}`);
-        } else {
-          this.triggerFailLesson({
-            title: slot.quest.failTitle,
-            reason: slot.quest.failReason,
-            nswRule: slot.quest.nswRule,
-          });
-        }
-      });
-      this.choiceButtonsEl.appendChild(btn);
-    });
-
-    this.choiceModal.classList.remove('hidden');
-  }
-
-  private addBadgeChip(quest: SafetyQuest): void {
-    const chip = document.createElement('span');
-    chip.className = 'badge-chip';
-    chip.textContent = `${quest.badgeIcon} ${quest.badgeName}`;
-    this.badgesTrayEl.appendChild(chip);
-  }
-
-  private triggerFailLesson(lesson: FailLesson, isTraffic = false): void {
-    this.phase = 'fail';
-    this.keysPressed.clear();
-    this.walkTarget = null;
-    this.world.setWalkTargetIndicator(null);
-    this.sound.fadeBgm(true);
-    if (isTraffic) {
-      this.sound.playCarHorn();
+    // Camera-aligned WASD / Arrow movement so Up always walks visually UP-screen
+    this.world.camera.getWorldDirection(this.camForward);
+    this.camForward.y = 0;
+    if (this.camForward.lengthSq() > 0.0001) {
+      this.camForward.normalize();
     } else {
-      this.sound.playWarningTone();
+      this.camForward.set(0, 0, -1);
+    }
+    this.camRight.crossVectors(this.camForward, this.worldUp).normalize();
+
+    const up = this.pressedKeys.has('w') || this.pressedKeys.has('arrowup');
+    const down = this.pressedKeys.has('s') || this.pressedKeys.has('arrowdown');
+    const left = this.pressedKeys.has('a') || this.pressedKeys.has('arrowleft');
+    const right = this.pressedKeys.has('d') || this.pressedKeys.has('arrowright');
+
+    if (up) {
+      moveX += this.camForward.x;
+      moveZ += this.camForward.z;
+    }
+    if (down) {
+      moveX -= this.camForward.x;
+      moveZ -= this.camForward.z;
+    }
+    if (right) {
+      moveX += this.camRight.x;
+      moveZ += this.camRight.z;
+    }
+    if (left) {
+      moveX -= this.camRight.x;
+      moveZ -= this.camRight.z;
     }
 
-    this.failTitleEl.textContent = lesson.title;
-    this.failReasonEl.textContent = lesson.reason;
-    this.failRuleEl.textContent = lesson.nswRule;
-    this.failModal.classList.remove('hidden');
+    const speed = 7.4;
+
+    if (Math.hypot(moveX, moveZ) > 0.05) {
+      const len = Math.hypot(moveX, moveZ);
+      const nx = moveX / len;
+      const nz = moveZ / len;
+      const next = clampToWalkable(
+        this.playerPos.x + nx * speed * dt,
+        this.playerPos.z + nz * speed * dt
+      );
+      const movedDist = Math.hypot(
+        next.x - this.playerPos.x,
+        next.z - this.playerPos.z
+      );
+      this.playerPos = next;
+      if (movedDist > 0.002) {
+        this.playerHeading = Math.atan2(nx, nz);
+        this.tickFootstepSound(dt);
+        return true;
+      }
+      return false;
+    }
+
+    // Click / Tap-to-walk smoothly toward target with corridor clamping
+    if (this.clickTarget) {
+      const dx = this.clickTarget.x - this.playerPos.x;
+      const dz = this.clickTarget.z - this.playerPos.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist < 0.35) {
+        this.clickTarget = null;
+        return false;
+      }
+      const step = Math.min(dist, speed * dt);
+      const nx = dx / dist;
+      const nz = dz / dist;
+      const next = clampToWalkable(
+        this.playerPos.x + nx * step,
+        this.playerPos.z + nz * step
+      );
+      const moveDx = next.x - this.playerPos.x;
+      const moveDz = next.z - this.playerPos.z;
+      const actualMove = Math.hypot(moveDx, moveDz);
+      if (actualMove < 0.01) {
+        // Blocked by corner boundary -> cancel stale click target
+        this.clickTarget = null;
+        return false;
+      }
+      this.playerPos = next;
+      this.playerHeading = Math.atan2(moveDx, moveDz);
+      this.tickFootstepSound(dt);
+      return true;
+    }
+
+    return false;
   }
 
-  private triggerVictory(): void {
+  private tickFootstepSound(dt: number): void {
+    this.stepSoundTimer -= dt;
+    if (this.stepSoundTimer <= 0) {
+      this.stepSoundTimer = 0.32;
+      gameAudio.playStep();
+    }
+  }
+
+  private updateCrossingBanner(crossingId: string | null): void {
+    if (this.phase !== 'walking' || !crossingId) {
+      this.crossingBannerEl.classList.add('hidden');
+      return;
+    }
+
+    this.crossingBannerEl.classList.remove('hidden', 'banner-danger', 'banner-safe');
+
+    if (crossingId === 'oxford-unmarked') {
+      this.crossingBannerEl.classList.add('banner-danger');
+      this.crossingBannerEl.textContent =
+        '⚠️ Unmarked Oxford St Side-Street — Stop, Look, Listen, Think!';
+    } else if (crossingId === 'pembroke-zebra') {
+      this.crossingBannerEl.classList.add('banner-safe');
+      this.crossingBannerEl.textContent =
+        '🦓 Pembroke St Zebra Crossing — Watch for red brake lights & wait until cars STOP!';
+    } else if (crossingId === 'norfolk-zebra') {
+      this.crossingBannerEl.classList.add('banner-safe');
+      this.crossingBannerEl.textContent =
+        '🛑 Norfolk Rd 40 km/h School Zone — Cross safely with the Lollipop Supervisor!';
+    }
+  }
+
+  private checkScenarioTriggers(): void {
+    // 1. Trigger Dad's Morning Checklist first on Home front path
+    if (!this.checklistDone) {
+      const d = Math.hypot(
+        this.playerPos.x - DAD_CHECKLIST_SCENARIO.triggerPos.x,
+        this.playerPos.z - DAD_CHECKLIST_SCENARIO.triggerPos.z
+      );
+      if (d <= DAD_CHECKLIST_SCENARIO.triggerRadius) {
+        void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
+        return;
+      }
+    }
+
+    // 2. Check active uncompleted quests along the 4 Epping legs
+    for (const q of this.activeQuests) {
+      if (q.completed) continue;
+      const d = Math.hypot(
+        this.playerPos.x - q.scenario.triggerPos.x,
+        this.playerPos.z - q.scenario.triggerPos.z
+      );
+      if (d <= q.scenario.triggerRadius) {
+        void this.startScenarioSequence(q.scenario);
+        return;
+      }
+    }
+  }
+
+  /**
+   * CRITICAL PLAYTEST UX FLOW:
+   * Trigger -> Pause Game -> Ensure Choice Modal is HIDDEN -> Play Full Cutscene ->
+   * ONLY AFTER Cutscene Ends (or Skip clicked) -> Show Choice Modal!
+   */
+  private async startScenarioSequence(scenario: ScenarioDef): Promise<void> {
+    if (this.phase !== 'walking') return;
+
+    // 1. Pause game & clear all movement input
+    this.phase = 'cutscene';
+    this.activeScenario = scenario;
+    this.clickTarget = null;
+    this.pressedKeys.clear();
+    this.crossingBannerEl.classList.add('hidden');
+
+    // 2. Strictly hide choice modal while cutscene / voice narration plays!
+    this.choiceModal.classList.add('hidden');
+    gameAudio.playQuestTrigger();
+
+    // 3. Play full cutscene video (or fallback storyboard + speech) to completion or Skip
+    await this.cutscene.play(scenario);
+
+    // Guard against external phase reset
+    if (this.phase !== 'cutscene' || this.activeScenario?.id !== scenario.id) {
+      return;
+    }
+
+    // 4. Cutscene finished (or Skip clicked) -> NOW reveal the choice modal cleanly!
+    this.phase = 'choice';
+    this.showChoiceModal(scenario);
+  }
+
+  private showChoiceModal(scenario: ScenarioDef): void {
+    this.choiceBadgeEl.textContent = `${scenario.badgeIcon}  ${scenario.legName}`;
+    this.choiceTitleEl.textContent = scenario.title;
+    this.choiceQuestionEl.textContent = scenario.promptQuestion;
+
+    // Shuffle choice order for random quests (keep Dad's Yes first for natural reading)
+    const options: ScenarioChoice[] = scenario.isIntroChecklist
+      ? [...scenario.choices]
+      : Math.random() < 0.5
+        ? [scenario.choices[0], scenario.choices[1]]
+        : [scenario.choices[1], scenario.choices[0]];
+
+    this.choiceListEl.innerHTML = '';
+    options.forEach((opt, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'choice-btn';
+      btn.innerHTML = `<span class="choice-key">${idx === 0 ? 'A' : 'B'}</span><span class="choice-text">${opt.label}</span>`;
+      btn.addEventListener('click', () => this.handleChoiceSelection(scenario, opt));
+      this.choiceListEl.appendChild(btn);
+    });
+
+    this.choiceModal.classList.remove('hidden');
+  }
+
+  private handleChoiceSelection(scenario: ScenarioDef, choice: ScenarioChoice): void {
+    this.choiceModal.classList.add('hidden');
+
+    if (!choice.isSafe) {
+      this.triggerSafetyLesson(choice.feedbackTitle, choice.feedbackBody);
+      return;
+    }
+
+    gameAudio.playSafeSuccess();
+
+    if (scenario.isIntroChecklist) {
+      this.checklistDone = true;
+      this.showToast(
+        `✅ ${choice.feedbackTitle} Follow the golden chevrons along Oxford St!`,
+        4.6
+      );
+    } else {
+      const entry = this.activeQuests.find((q) => q.scenario.id === scenario.id);
+      if (entry) {
+        entry.completed = true;
+        this.world.markQuestBeaconComplete(scenario.id);
+      }
+      this.showToast(
+        `${scenario.badgeIcon} ${choice.feedbackTitle} — ${choice.feedbackBody}`,
+        5.0
+      );
+    }
+
+    this.activeScenario = null;
+    this.updateHudCounters();
+    this.phase = 'walking';
+  }
+
+  private triggerSafetyLesson(title: string, body: string): void {
+    this.phase = 'lesson';
+    this.clickTarget = null;
+    this.pressedKeys.clear();
+    this.choiceModal.classList.add('hidden');
+    this.crossingBannerEl.classList.add('hidden');
+
+    gameAudio.playWarning();
+    this.lessonTitleEl.textContent = title;
+    this.lessonBodyEl.textContent = body;
+    this.lessonModal.classList.remove('hidden');
+  }
+
+  private checkSchoolGateGoal(): void {
+    const p = this.playerPos;
+    const inGoal =
+      p.x >= SCHOOL_GOAL_BOX.minX &&
+      p.x <= SCHOOL_GOAL_BOX.maxX &&
+      p.z >= SCHOOL_GOAL_BOX.minZ &&
+      p.z <= SCHOOL_GOAL_BOX.maxZ;
+
+    if (!inGoal) return;
+
+    const remaining = this.activeQuests.filter((q) => !q.completed).length;
+    if (remaining > 0) {
+      this.showToast(
+        `Almost there! Complete ${remaining} remaining golden Safety Quest${remaining > 1 ? 's' : ''} on the map first.`,
+        3.5
+      );
+      return;
+    }
+
+    // VICTORY CELEBRATION AT EPPING PUBLIC SCHOOL!
     this.phase = 'victory';
-    this.keysPressed.clear();
-    this.walkTarget = null;
-    this.world.setWalkTargetIndicator(null);
-    this.world.setVictoryCelebration(true);
-    this.sound.playVictoryFanfare();
+    this.clickTarget = null;
+    this.pressedKeys.clear();
+    this.crossingBannerEl.classList.add('hidden');
+
+    gameAudio.playVictory();
+    this.world.triggerVictoryConfetti();
 
     const mins = Math.floor(this.runElapsedSec / 60);
     const secs = Math.floor(this.runElapsedSec % 60);
-    this.victoryTimeEl.textContent = `${mins}:${secs.toString().padStart(2, '0')}`;
-    this.victoryAttemptsEl.textContent = String(this.attempts);
-    this.victoryBadgeCountEl.textContent = `${this.earnedBadges.length} / ${this.activeQuests.length}`;
+    this.victoryTimeEl.textContent = `Safe Walk Time: ${mins}m ${secs.toString().padStart(2, '0')}s`;
+
+    const badges = [
+      { icon: DAD_CHECKLIST_SCENARIO.badgeIcon, name: DAD_CHECKLIST_SCENARIO.badgeName },
+      ...this.activeQuests.map((q) => ({
+        icon: q.scenario.badgeIcon,
+        name: q.scenario.badgeName
+      }))
+    ];
 
     this.victoryBadgesEl.innerHTML = '';
-    if (this.earnedBadges.length === 0) {
-      const empty = document.createElement('span');
-      empty.className = 'badge-chip';
-      empty.textContent = '🏫 Safe Walker';
-      this.victoryBadgesEl.appendChild(empty);
-    } else {
-      for (const q of this.earnedBadges) {
-        const chip = document.createElement('span');
-        chip.className = 'badge-chip';
-        chip.textContent = `${q.badgeIcon} ${q.badgeName}`;
-        this.victoryBadgesEl.appendChild(chip);
-      }
+    for (const b of badges) {
+      const pill = document.createElement('div');
+      pill.className = 'badge-pill';
+      pill.innerHTML = `<span class="badge-icon">${b.icon}</span><span>${b.name}</span>`;
+      this.victoryBadgesEl.appendChild(pill);
     }
 
     this.victoryModal.classList.remove('hidden');
   }
-
-  private updateHud(): void {
-    const z = this.world.playerGroup.position.z;
-    const totalDist = Math.abs(SCHOOL_GATE_Z);
-    const covered = THREE.MathUtils.clamp(-z, 0, totalDist);
-    const remaining = Math.max(0, Math.round(totalDist - covered));
-    const pct = (covered / totalDist) * 100;
-
-    this.streetNameEl.textContent = this.world.getStreetNameForZ(z);
-    this.distanceEl.textContent = remaining === 0 ? 'Arrived!' : `${remaining} m to go`;
-    this.progressFillEl.style.width = `${pct.toFixed(1)}%`;
-    this.progressMarkerEl.style.left = `${pct.toFixed(1)}%`;
-    this.questCountEl.textContent = `Safety Quests: ${this.earnedBadges.length} / ${this.activeQuests.length}`;
-    this.attemptEl.textContent = `Walk #${this.attempts}`;
-  }
-
-  private updatePlayerMovement(dt: number): { moving: boolean; dirX: number; dirZ: number } {
-    let vx = 0;
-    let vz = 0;
-
-    if (this.keysPressed.has('KeyW') || this.keysPressed.has('ArrowUp')) vz -= 1;
-    if (this.keysPressed.has('KeyS') || this.keysPressed.has('ArrowDown')) vz += 1;
-    if (this.keysPressed.has('KeyA') || this.keysPressed.has('ArrowLeft')) vx -= 1;
-    if (this.keysPressed.has('KeyD') || this.keysPressed.has('ArrowRight')) vx += 1;
-
-    if (vx !== 0 || vz !== 0) {
-      const len = Math.hypot(vx, vz);
-      vx /= len;
-      vz /= len;
-      const p = this.world.playerGroup.position;
-      p.x = THREE.MathUtils.clamp(p.x + vx * WALK_SPEED_MPS * dt, WALK_MIN_X, WALK_MAX_X);
-      p.z = THREE.MathUtils.clamp(p.z + vz * WALK_SPEED_MPS * dt, WALK_MIN_Z, WALK_MAX_Z);
-      this.sound.playFootstep(dt);
-      return { moving: true, dirX: vx, dirZ: vz };
-    }
-
-    if (this.walkTarget) {
-      const p = this.world.playerGroup.position;
-      const dx = this.walkTarget.x - p.x;
-      const dz = this.walkTarget.z - p.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist < 0.25) {
-        this.walkTarget = null;
-        this.world.setWalkTargetIndicator(null);
-        return { moving: false, dirX: 0, dirZ: 0 };
-      }
-
-      const step = Math.min(dist, WALK_SPEED_MPS * dt);
-      const nx = dx / dist;
-      const nz = dz / dist;
-      p.x = THREE.MathUtils.clamp(p.x + nx * step, WALK_MIN_X, WALK_MAX_X);
-      p.z = THREE.MathUtils.clamp(p.z + nz * step, WALK_MIN_Z, WALK_MAX_Z);
-      this.sound.playFootstep(dt);
-      return { moving: true, dirX: nx, dirZ: nz };
-    }
-
-    return { moving: false, dirX: 0, dirZ: 0 };
-  }
-
-  private animate = (now: number): void => {
-    requestAnimationFrame(this.animate);
-    const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameTime) / 1000));
-    this.lastFrameTime = now;
-
-    if (this.phase === 'playing') {
-      this.runElapsedSec += dt;
-      const { moving, dirX, dirZ } = this.updatePlayerMovement(dt);
-      this.world.update(dt, moving, dirX, dirZ);
-
-      const playerPos = this.world.playerGroup.position;
-      const { status, collision } = this.traffic.update(dt, playerPos);
-
-      // Update road safety alert banner
-      if (status.alertType === 'none') {
-        this.alertEl.classList.add('hidden');
-      } else {
-        this.alertEl.classList.remove('hidden', 'danger', 'zebra', 'school-zone');
-        this.alertEl.classList.add(status.alertType);
-        this.alertIconEl.textContent = status.alertIcon;
-        this.alertTextEl.textContent = status.alertText;
-      }
-
-      this.updateHud();
-
-      // 1. Check traffic collision first
-      if (collision) {
-        this.triggerFailLesson(collision, true);
-      }
-      // 2. Check Dad's Morning Checklist as player steps off the front porch
-      else if (!this.dadChecklistDone && !this.dadChecklistActive && playerPos.z <= DAD_TRIGGER_Z) {
-        void this.triggerDadChecklist();
-      }
-      // 3. Check quest preloads & triggers
-      else {
-        for (const slot of this.activeQuests) {
-          if (slot.triggered) continue;
-          const distZ = Math.abs(playerPos.z - slot.z);
-          if (!slot.preloaded && distZ <= 28) {
-            slot.preloaded = true;
-            void this.cutscene.preload(slot.quest.id);
-          }
-          if (distZ <= 3.6) {
-            void this.triggerSafetyQuest(slot);
-            break;
-          }
-        }
-      }
-
-      // 4. Check Epping Public School gate arrival
-      if (this.phase === 'playing' && playerPos.z <= SCHOOL_GATE_Z + 1.4) {
-        this.triggerVictory();
-      }
-    } else if (this.phase === 'title' || this.phase === 'victory') {
-      // Keep world gently animated behind title / victory screens
-      this.world.update(dt, false, 0, 0);
-      this.traffic.update(dt, this.world.playerGroup.position);
-    }
-
-    this.world.render();
-  };
 }
 
-new EppingSafeWalkGame();
+window.addEventListener('DOMContentLoaded', () => {
+  new EppingWalkGame();
+});

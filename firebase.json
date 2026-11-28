@@ -1,5 +1,6 @@
 {
   "hosting": {
+    "site": "wdct-epping-safe-walk",
     "public": "client/dist",
     "ignore": [
       "firebase.json",
@@ -22,7 +23,6 @@
         "source": "**",
         "destination": "/index.html"
       }
-    ],
-    "site": "wdct-epping-safe-walk"
+    ]
   }
 }

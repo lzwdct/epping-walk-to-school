@@ -255,6 +255,85 @@ class GameAudio {
     this.playTone(72, 0.65, 'sine', 0.09, 0.08, 38);
   }
 
+  public playBlockBonk(): void {
+    this.playTone(220, 0.09, 'square', 0.11, 0, 520);
+    this.playTone(587.33, 0.11, 'triangle', 0.12, 0.05, 880);
+  }
+
+  public playPowerUp(): void {
+    const notes = [392.0, 493.88, 587.33, 783.99, 987.77, 1174.66];
+    notes.forEach((f, idx) => {
+      this.playTone(f, 0.14, 'triangle', 0.12, idx * 0.055);
+    });
+  }
+
+  public playSpringBounce(): void {
+    this.playTone(210, 0.28, 'sine', 0.15, 0, 960);
+    this.playTone(320, 0.22, 'triangle', 0.1, 0.04, 1180);
+  }
+
+  public playBoostPad(): void {
+    this.playNoiseBurst(0.24, 0.1, 'bandpass', 1800, 0);
+    this.playTone(440, 0.22, 'sawtooth', 0.08, 0, 1120);
+    this.playTone(659.25, 0.26, 'triangle', 0.11, 0.04, 1318.5);
+  }
+
+  public playRingCollect(combo = 1): void {
+    const pitchBoost = Math.pow(1.04, Math.min(8, Math.max(0, combo - 1)));
+    this.playTone(1318.5 * pitchBoost, 0.11, 'sine', 0.11, 0);
+    this.playTone(1975.5 * pitchBoost, 0.18, 'sine', 0.1, 0.045);
+  }
+
+  public playObstacleBump(): void {
+    this.playTone(240, 0.14, 'triangle', 0.12, 0, 110);
+    this.playTone(520, 0.1, 'sine', 0.07, 0.05, 290);
+    this.playTone(680, 0.11, 'sine', 0.06, 0.1, 360);
+  }
+
+  public playDoubleJump(): void {
+    this.playTone(460, 0.14, 'sine', 0.12, 0, 920);
+    this.playTone(680, 0.14, 'triangle', 0.09, 0.04, 1160);
+  }
+
+  public playFeverStart(): void {
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5, 1567.98];
+    notes.forEach((f, i) => {
+      this.playTone(f, 0.22, 'triangle', 0.13, i * 0.05);
+      this.playTone(f * 1.5, 0.16, 'sine', 0.06, i * 0.05 + 0.02);
+    });
+  }
+
+  public playStyleHoop(): void {
+    const harp = [587.33, 739.99, 880.0, 1174.66, 1479.98];
+    harp.forEach((f, i) => {
+      this.playTone(f, 0.2, 'sine', 0.12, i * 0.045);
+    });
+  }
+
+  public playBallKick(): void {
+    this.playTone(180, 0.11, 'triangle', 0.16, 0, 65);
+    this.playNoiseBurst(0.08, 0.12, 'bandpass', 720, 0);
+    this.playTone(523.25, 0.14, 'sine', 0.1, 0.08, 783.99);
+  }
+
+  public playKoalaChirp(): void {
+    this.playTone(880, 0.09, 'sine', 0.11, 0, 1180);
+    this.playTone(1046.5, 0.14, 'triangle', 0.12, 0.09, 1480);
+  }
+
+  public playHighFive(): void {
+    this.playNoiseBurst(0.07, 0.15, 'highpass', 1500, 0);
+    this.playTone(659.25, 0.12, 'triangle', 0.12, 0.04);
+    this.playTone(987.77, 0.18, 'sine', 0.12, 0.11);
+  }
+
+  public playBakeryBoost(): void {
+    this.playTone(440, 0.12, 'triangle', 0.12, 0);
+    this.playTone(554.37, 0.12, 'triangle', 0.12, 0.07);
+    this.playTone(659.25, 0.14, 'triangle', 0.13, 0.14);
+    this.playTone(880, 0.22, 'sine', 0.13, 0.21);
+  }
+
   public playQuestTrigger(): void {
     this.playTone(523.25, 0.16, 'sine', 0.12, 0);
     this.playTone(659.25, 0.22, 'sine', 0.12, 0.1);

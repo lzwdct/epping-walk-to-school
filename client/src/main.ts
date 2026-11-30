@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { easeInOutCubic } from './animationMath';
 import { gameAudio } from './audio';
 import { CutscenePlayer } from './cutscene';
-import { type PhotoSpotRuntime } from './gameplayExtras';
+import { type PhotoSpotRuntime, type PowerUpKind } from './gameplayExtras';
 import {
   clampToWalkable,
   CROSSINGS,
@@ -12,43 +12,16 @@ import {
   SCHOOL_GOAL_BOX
 } from './mapData';
 import { EppingMinimap } from './minimap';
-import {
-  HAT_CATALOG,
-  isHatUnlocked,
-  isPetUnlocked,
-  loadSave,
-  PET_CATALOG,
-  recordRunResult,
-  selectHatStyle,
-  selectPetType,
-  updatePlayerName,
-  type LeaderboardEntry,
-  type SaveData
-} from './progression';
+import { computeRank } from './progression';
 import { DAD_CHECKLIST_SCENARIO, pickRunQuests } from './scenarios';
 import type {
   ActiveQuestState,
-  GameModeId,
   GamePhase,
   ScenarioChoice,
   ScenarioDef,
   Vec2
 } from './types';
 import { EppingWorld, WORLD_NPC_POSITIONS } from './world';
-
-interface ModeMeta {
-  id: GameModeId;
-  badge: string;
-  label: string;
-  multiplier: number;
-}
-
-const MODE_META: Record<GameModeId, ModeMeta> = {
-  sunny: { id: 'sunny', badge: '☀️ 1.0×', label: 'Sunny Morning', multiplier: 1.0 },
-  storm: { id: 'storm', badge: '🌧️ 1.5×', label: 'Sydney Storm', multiplier: 1.5 },
-  'magpie-chaos': { id: 'magpie-chaos', badge: '🐦 2.0×', label: 'Magpie Chaos', multiplier: 2.0 },
-  speedrun: { id: 'speedrun', badge: '🏁 1.5×', label: 'Speedrun Race', multiplier: 1.5 }
-};
 
 const SCHOOL_BELL_TOTAL_SEC = 180;
 const MAX_HEARTS = 3;
@@ -65,17 +38,9 @@ class EppingWalkGame {
   // DOM elements
   private readonly fxLayer: HTMLElement;
   private readonly cameraFlashEl: HTMLElement;
-  private readonly lightningFlashEl: HTMLElement;
 
   private readonly startOverlay: HTMLElement;
-  private readonly startBankStarsEl: HTMLElement;
-  private readonly playerNameInput: HTMLInputElement;
-  private readonly startHatListEl: HTMLElement;
-  private readonly startPetListEl: HTMLElement;
-  private readonly startLeaderboardEl: HTMLElement;
-
   private readonly hudRoot: HTMLElement;
-  private readonly hudModeBadgeEl: HTMLElement;
   private readonly legBadgeEl: HTMLElement;
   private readonly questCounterEl: HTMLElement;
   private readonly hudHeartsEl: HTMLElement;
@@ -84,6 +49,7 @@ class EppingWalkGame {
   private readonly hudClockEl: HTMLElement;
   private readonly hudStarsEl: HTMLElement;
   private readonly hudPhotosEl: HTMLElement;
+  private readonly hudPowerupEl: HTMLElement;
   private readonly crossingBannerEl: HTMLElement;
   private readonly photoPromptEl: HTMLElement;
   private readonly toastEl: HTMLElement;
@@ -113,21 +79,11 @@ class EppingWalkGame {
 
   private readonly victoryModal: HTMLElement;
   private readonly victoryRankBadgeEl: HTMLElement;
-  private readonly victoryTitleEl: HTMLElement;
   private readonly victoryTimeEl: HTMLElement;
-  private readonly victoryUnlockBannerEl: HTMLElement;
   private readonly victoryBreakdownEl: HTMLElement;
-  private readonly victoryBankStarsEl: HTMLElement;
-  private readonly victoryHatListEl: HTMLElement;
-  private readonly victoryPetListEl: HTMLElement;
   private readonly victoryBadgesEl: HTMLElement;
-  private readonly victoryLeaderboardEl: HTMLElement;
 
   private readonly muteHudBtn: HTMLButtonElement;
-
-  // Persistent progression & mode
-  private saveData: SaveData;
-  private gameMode: GameModeId = 'sunny';
 
   // Core Game State
   private phase: GamePhase = 'title';
@@ -137,13 +93,30 @@ class EppingWalkGame {
   private readonly pressedKeys = new Set<string>();
   private pointerSprintHeld = false;
 
-  // Movement & Disney 12 motion state
+  // Jump, Double-Jump Somersault & Disney 12 motion state
   private jumpPhase: 'grounded' | 'anticipation' | 'airborne' | 'landing' = 'grounded';
   private jumpPhaseTimer = 0;
   private jumpHeight = 0;
   private jumpVelY = 0;
   private squashY = 1.0;
+  private doubleJumpUsed = false;
+  private doubleJumpFlipTimer = 0;
 
+  // Mario & Sonic Power-Ups, Spring/Boost Carry & Stumble
+  private turboTimer = 0;
+  private magnetTimer = 0;
+  private starShieldTimer = 0;
+  private superFeverTimer = 0;
+  private boostPadTimer = 0;
+  private boostPadDir: Vec2 = { x: 0, z: -1 };
+  private bakeryBoostTimer = 0;
+  private hoopBoostTimer = 0;
+  private springCarryTimer = 0;
+  private springCarryDir: Vec2 = { x: 0, z: -1 };
+  private stumbleTimer = 0;
+  private stumbleVel: Vec2 = { x: 0, z: 0 };
+
+  // Movement & Action Timers
   private stamina = 100;
   private staminaExhaustCooldown = 0;
   private wetShoesTimer = 0;
@@ -160,12 +133,19 @@ class EppingWalkGame {
   private actionScore = 0;
   private runStars = 0;
   private runPhotos = 0;
+  private runKoalas = 0;
   private comboCount = 0;
   private comboTimer = 0;
   private bellRangAnnounced = false;
   private magpieWarningActive = false;
 
-  // Per-run flags & checkpoints
+  // Neighborhood Set-Piece flags
+  private metroRaceActive = false;
+  private metroRaceSprintSec = 0;
+  private metroRaceWon = false;
+  private lollipopHighFived = false;
+
+  // Quests & Checkpoints
   private checklistDone = false;
   private activeQuests: ActiveQuestState[] = [];
   private activeScenario: ScenarioDef | null = null;
@@ -202,17 +182,9 @@ class EppingWalkGame {
 
     this.fxLayer = this.requireEl('fx-layer');
     this.cameraFlashEl = this.requireEl('camera-flash');
-    this.lightningFlashEl = this.requireEl('lightning-flash');
 
     this.startOverlay = this.requireEl('start-overlay');
-    this.startBankStarsEl = this.requireEl('start-bank-stars');
-    this.playerNameInput = this.requireEl('player-name-input') as HTMLInputElement;
-    this.startHatListEl = this.requireEl('start-hat-list');
-    this.startPetListEl = this.requireEl('start-pet-list');
-    this.startLeaderboardEl = this.requireEl('start-leaderboard');
-
     this.hudRoot = this.requireEl('hud-root');
-    this.hudModeBadgeEl = this.requireEl('hud-mode-badge');
     this.legBadgeEl = this.requireEl('hud-leg-label');
     this.questCounterEl = this.requireEl('hud-quest-count');
     this.hudHeartsEl = this.requireEl('hud-hearts');
@@ -221,6 +193,7 @@ class EppingWalkGame {
     this.hudClockEl = this.requireEl('hud-clock');
     this.hudStarsEl = this.requireEl('hud-stars');
     this.hudPhotosEl = this.requireEl('hud-photos');
+    this.hudPowerupEl = this.requireEl('hud-powerup');
     this.crossingBannerEl = this.requireEl('crossing-banner');
     this.photoPromptEl = this.requireEl('photo-prompt');
     this.toastEl = this.requireEl('hud-toast');
@@ -248,22 +221,13 @@ class EppingWalkGame {
 
     this.victoryModal = this.requireEl('victory-modal');
     this.victoryRankBadgeEl = this.requireEl('victory-rank-badge');
-    this.victoryTitleEl = this.requireEl('victory-title');
     this.victoryTimeEl = this.requireEl('victory-time');
-    this.victoryUnlockBannerEl = this.requireEl('victory-unlock-banner');
     this.victoryBreakdownEl = this.requireEl('victory-breakdown');
-    this.victoryBankStarsEl = this.requireEl('victory-bank-stars');
-    this.victoryHatListEl = this.requireEl('victory-hat-list');
-    this.victoryPetListEl = this.requireEl('victory-pet-list');
     this.victoryBadgesEl = this.requireEl('victory-badges');
-    this.victoryLeaderboardEl = this.requireEl('victory-leaderboard');
 
     this.muteHudBtn = this.requireEl('hud-mute-btn') as HTMLButtonElement;
 
-    this.saveData = loadSave();
-    this.applyEquippedCosmetics();
     this.bindEvents();
-    this.renderStartMenuUI();
     this.cutscene.preloadAll();
     this.setupFreshRun();
 
@@ -285,165 +249,22 @@ class EppingWalkGame {
     return el;
   }
 
-  private applyEquippedCosmetics(): void {
-    this.world.setCosmeticHat(this.saveData.selectedHat);
-    this.world.setBuddyPet(this.saveData.selectedPet, this.playerPos);
-  }
-
-  private syncNameUI(): void {
-    this.playerNameInput.value = this.saveData.playerName;
-    document.querySelectorAll<HTMLButtonElement>('.name-chip').forEach((chip) => {
-      const target = chip.dataset.playerName ?? '';
-      chip.classList.toggle(
-        'active',
-        target.toLowerCase() === this.saveData.playerName.toLowerCase()
-      );
-    });
-  }
-
-  private renderCosmeticLists(
-    hatContainer: HTMLElement,
-    petContainer: HTMLElement
-  ): void {
-    const stars = this.saveData.bankStars;
-
-    hatContainer.innerHTML = '';
-    for (const h of HAT_CATALOG) {
-      const unlocked = isHatUnlocked(h.id, stars);
-      const active = this.saveData.selectedHat === h.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cosmetic-btn${active ? ' active' : ''}${unlocked ? '' : ' locked'}`;
-      btn.title = unlocked ? h.desc : `Collect ${h.cost} total stars to unlock!`;
-      btn.innerHTML = `
-        <span class="cos-icon">${h.icon}</span>
-        <span>${h.name.replace(' Hat', '').replace(' Cap', '')}</span>
-        <span class="cos-cost">${active ? '✓ ON' : unlocked ? 'FREE' : `🔒 ${h.cost}⭐`}</span>
-      `;
-      btn.addEventListener('click', () => {
-        if (!unlocked) {
-          this.showToast(`Collect ${h.cost} ⭐ total to unlock ${h.name}!`, 2.6);
-          return;
-        }
-        this.saveData = selectHatStyle(h.id);
-        this.world.setCosmeticHat(h.id);
-        gameAudio.playStarCollect(2);
-        this.renderStartMenuUI();
-        this.renderVictoryCosmetics();
-      });
-      hatContainer.appendChild(btn);
-    }
-
-    petContainer.innerHTML = '';
-    for (const p of PET_CATALOG) {
-      const unlocked = isPetUnlocked(p.id, stars);
-      const active = this.saveData.selectedPet === p.id;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = `cosmetic-btn${active ? ' active' : ''}${unlocked ? '' : ' locked'}`;
-      btn.title = unlocked ? p.desc : `Collect ${p.cost} total stars to unlock!`;
-      btn.innerHTML = `
-        <span class="cos-icon">${p.icon}</span>
-        <span>${p.name.replace('Sunny ', '').replace('Gumtree ', '')}</span>
-        <span class="cos-cost">${active ? '✓ ON' : unlocked ? 'READY' : `🔒 ${p.cost}⭐`}</span>
-      `;
-      btn.addEventListener('click', () => {
-        if (!unlocked) {
-          this.showToast(`Collect ${p.cost} ⭐ total to unlock ${p.name}!`, 2.6);
-          return;
-        }
-        this.saveData = selectPetType(p.id);
-        this.world.setBuddyPet(p.id, this.playerPos);
-        gameAudio.playStarCollect(3);
-        this.renderStartMenuUI();
-        this.renderVictoryCosmetics();
-      });
-      petContainer.appendChild(btn);
-    }
-  }
-
-  private renderLeaderboardList(
-    container: HTMLElement,
-    entries: LeaderboardEntry[],
-    highlightIdx = -1
-  ): void {
-    container.innerHTML = '';
-    if (entries.length === 0) {
-      container.innerHTML =
-        '<div class="lb-empty">No runs yet — walk to Epping Public School to claim #1!</div>';
-      return;
-    }
-    entries.forEach((e, idx) => {
-      const row = document.createElement('div');
-      row.className = `lb-row${idx === highlightIdx ? ' lb-highlight' : ''}`;
-      const mins = Math.floor(e.timeSec / 60);
-      const secs = (e.timeSec % 60).toString().padStart(2, '0');
-      row.innerHTML = `
-        <span class="lb-rank-num">#${idx + 1}</span>
-        <span class="lb-name">${e.name} <small style="opacity:0.7">(${mins}:${secs})</small></span>
-        <span class="lb-score">${e.score.toLocaleString()}</span>
-        <span class="lb-grade">${e.rank}</span>
-      `;
-      container.appendChild(row);
-    });
-  }
-
-  private renderStartMenuUI(): void {
-    this.startBankStarsEl.textContent = `⭐ ${this.saveData.bankStars} Banked`;
-    this.syncNameUI();
-    this.renderCosmeticLists(this.startHatListEl, this.startPetListEl);
-    this.renderLeaderboardList(this.startLeaderboardEl, this.saveData.leaderboard);
-  }
-
-  private renderVictoryCosmetics(): void {
-    this.victoryBankStarsEl.textContent = `⭐ ${this.saveData.bankStars} Banked`;
-    this.renderCosmeticLists(this.victoryHatListEl, this.victoryPetListEl);
-  }
-
   private bindEvents(): void {
-    // Player name chips & text input
-    document.querySelectorAll<HTMLButtonElement>('.name-chip').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        const chosen = chip.dataset.playerName ?? 'Henry';
-        this.saveData = updatePlayerName(chosen);
-        this.syncNameUI();
-      });
-    });
-
-    this.playerNameInput.addEventListener('input', () => {
-      this.saveData = updatePlayerName(this.playerNameInput.value);
-      this.syncNameUI();
-    });
-
-    // Weather & Challenge Mode selector pills
-    document.querySelectorAll<HTMLButtonElement>('#start-mode-grid .mode-pill').forEach((pill) => {
-      pill.addEventListener('click', () => {
-        const mode = pill.dataset.mode as GameModeId;
-        if (!MODE_META[mode]) return;
-        this.gameMode = mode;
-        document
-          .querySelectorAll('#start-mode-grid .mode-pill')
-          .forEach((p) => p.classList.toggle('active', p === pill));
-        this.world.setGameMode(mode);
-        gameAudio.playStep();
-      });
-    });
-
-    // Start Game button
+    // Instant Play Now button
     this.requireEl('start-game-btn').addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.startNewRunFromStart();
     });
 
-    // Frustration-Free Safety Lesson Primary Action (Try Quest Again / Continue From Kerb / Refill Hearts)
+    // Frustration-Free Safety Lesson Primary Action
     this.lessonPrimaryBtn.addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.handleLessonPrimaryAction();
     });
 
-    // Optional Secondary Link: Start Fresh From Home (ONLY when explicitly clicked!)
+    // Optional Secondary Link: Start Fresh From Home
     this.requireEl('lesson-restart-btn').addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
@@ -451,23 +272,13 @@ class EppingWalkGame {
       this.startNewRunFromStart();
     });
 
-    // Victory Replay & Change Mode
+    // Victory Play Again
     this.requireEl('victory-replay-btn').addEventListener('click', (e) => {
       (e.currentTarget as HTMLButtonElement).blur();
       gameAudio.unlock();
       this.victoryModal.classList.add('hidden');
       this.world.clearConfetti();
       this.startNewRunFromStart();
-    });
-
-    this.requireEl('victory-menu-btn').addEventListener('click', (e) => {
-      (e.currentTarget as HTMLButtonElement).blur();
-      this.victoryModal.classList.add('hidden');
-      this.hudRoot.classList.add('hidden');
-      this.world.clearConfetti();
-      this.phase = 'title';
-      this.renderStartMenuUI();
-      this.startOverlay.classList.remove('hidden');
     });
 
     // HUD tools
@@ -540,8 +351,11 @@ class EppingWalkGame {
     ]);
 
     window.addEventListener('keydown', (e) => {
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      // Instant start with Space or Enter from Start screen!
+      if (this.phase === 'title' && (e.code === 'Space' || e.code === 'Enter')) {
+        e.preventDefault();
+        gameAudio.unlock();
+        this.startNewRunFromStart();
         return;
       }
 
@@ -624,16 +438,7 @@ class EppingWalkGame {
     this.hudRoot.classList.remove('hidden');
     this.setupFreshRun();
     this.phase = 'walking';
-
-    if (this.gameMode === 'speedrun') {
-      gameAudio.startBgm();
-      this.showToast(
-        '🏁 Speedrun Race! Non-stop sprint to Epping Public School — jump puddles & beat the 9:00 AM bell!',
-        4.4
-      );
-    } else {
-      void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
-    }
+    void this.startScenarioSequence(DAD_CHECKLIST_SCENARIO);
   }
 
   private setupFreshRun(): void {
@@ -648,6 +453,18 @@ class EppingWalkGame {
     this.jumpHeight = 0;
     this.jumpVelY = 0;
     this.squashY = 1.0;
+    this.doubleJumpUsed = false;
+    this.doubleJumpFlipTimer = 0;
+
+    this.turboTimer = 0;
+    this.magnetTimer = 0;
+    this.starShieldTimer = 0;
+    this.superFeverTimer = 0;
+    this.boostPadTimer = 0;
+    this.bakeryBoostTimer = 0;
+    this.hoopBoostTimer = 0;
+    this.springCarryTimer = 0;
+    this.stumbleTimer = 0;
 
     this.stamina = 100;
     this.staminaExhaustCooldown = 0;
@@ -664,10 +481,16 @@ class EppingWalkGame {
     this.actionScore = 0;
     this.runStars = 0;
     this.runPhotos = 0;
+    this.runKoalas = 0;
     this.comboCount = 0;
     this.comboTimer = 0;
     this.bellRangAnnounced = false;
     this.magpieWarningActive = false;
+
+    this.metroRaceActive = false;
+    this.metroRaceSprintSec = 0;
+    this.metroRaceWon = false;
+    this.lollipopHighFived = false;
 
     this.checkpointLeg = 0;
     this.checkpointPos = { x: 66, z: 62 };
@@ -677,6 +500,7 @@ class EppingWalkGame {
     this.metroHonkedThisRun = false;
     this.nearbyPhotoSpot = null;
 
+    this.checklistDone = false;
     this.activeScenario = null;
     this.lessonAction = null;
     this.runElapsedSec = 0;
@@ -686,30 +510,28 @@ class EppingWalkGame {
     this.victoryModal.classList.add('hidden');
     this.photoPromptEl.classList.add('hidden');
     this.crossingBannerEl.classList.add('hidden');
+    this.hudPowerupEl.classList.add('hidden');
 
-    if (this.gameMode === 'speedrun') {
-      this.checklistDone = true;
-      this.activeQuests = [];
-    } else {
-      this.checklistDone = false;
-      this.activeQuests = pickRunQuests().map((scenario) => ({
-        scenario,
-        completed: false
-      }));
-    }
+    this.activeQuests = pickRunQuests().map((scenario) => ({
+      scenario,
+      completed: false
+    }));
 
-    this.world.setGameMode(this.gameMode);
-    this.world.extras.resetForFreshRun(this.gameMode);
-    this.world.setBuddyPet(this.saveData.selectedPet, this.playerPos);
+    this.world.extras.resetForFreshRun();
     this.world.setPlayerTransform(
       this.playerPos,
       this.playerHeading,
       {
         isMoving: false,
         isSprinting: false,
+        turboOrBoostActive: false,
+        superFeverActive: false,
         jumpHeight: 0,
+        doubleJumpFlipRad: 0,
         squashY: 1,
         shieldActive: false,
+        starShieldActive: false,
+        magnetActive: false,
         invulnActive: false,
         lookAnimT: 0
       },
@@ -729,7 +551,8 @@ class EppingWalkGame {
     worldPos?: THREE.Vector3,
     variant: 'gold' | 'purple' | 'cyan' | 'danger' = 'gold'
   ): void {
-    const pos = worldPos ?? new THREE.Vector3(this.playerPos.x, this.jumpHeight + 2.35, this.playerPos.z);
+    const pos =
+      worldPos ?? new THREE.Vector3(this.playerPos.x, this.jumpHeight + 2.35, this.playerPos.z);
     const screen = this.world.projectWorldToScreen(pos);
     const el = document.createElement('div');
     el.className = `floating-popup${variant === 'gold' ? '' : ` popup-${variant}`}`;
@@ -742,21 +565,36 @@ class EppingWalkGame {
     }, 1120);
   }
 
-  private triggerScreenFlash(el: HTMLElement, durationMs = 340): void {
-    el.classList.remove('hidden');
-    // Restart CSS keyframe cleanly
-    void el.offsetWidth;
+  private triggerCameraFlash(): void {
+    this.cameraFlashEl.classList.remove('hidden');
+    void this.cameraFlashEl.offsetWidth;
     window.setTimeout(() => {
-      el.classList.add('hidden');
-    }, durationMs);
+      this.cameraFlashEl.classList.add('hidden');
+    }, 320);
   }
 
   private triggerJump(): void {
     if (this.phase !== 'walking') return;
-    if (this.jumpPhase !== 'grounded' && this.jumpPhase !== 'landing') return;
-    this.jumpPhase = 'anticipation';
-    this.jumpPhaseTimer = 0.06;
-    this.squashY = 0.84;
+
+    // 1. Grounded -> crisp Disney anticipation crouch + launch!
+    if (this.jumpPhase === 'grounded' || this.jumpPhase === 'landing') {
+      this.jumpPhase = 'anticipation';
+      this.jumpPhaseTimer = 0.055;
+      this.squashY = 0.84;
+      this.doubleJumpUsed = false;
+      return;
+    }
+
+    // 2. Airborne -> Mario Double-Jump 360° Somersault Flip!
+    if (this.jumpPhase === 'airborne' && !this.doubleJumpUsed) {
+      this.doubleJumpUsed = true;
+      const feverBoost = this.superFeverTimer > 0 ? 1.18 : 1.0;
+      this.jumpVelY = Math.max(this.jumpVelY * 0.35 + 6.4, 7.6 * feverBoost);
+      this.doubleJumpFlipTimer = 0.42;
+      this.squashY = 1.26;
+      gameAudio.playDoubleJump();
+      this.world.spawnDoubleJumpPuff(this.playerPos, this.jumpHeight);
+    }
   }
 
   private triggerShield(): void {
@@ -817,7 +655,7 @@ class EppingWalkGame {
     this.runPhotos += 1;
     this.actionScore += 200;
     gameAudio.playPhotoSnap();
-    this.triggerScreenFlash(this.cameraFlashEl, 320);
+    this.triggerCameraFlash();
     this.spawnFloatingPopup(`📷 ${snapped.label} +200!`, undefined, 'cyan');
     this.showToast(`📷 Photo Snapped: ${snapped.label}! (${this.runPhotos}/4)`, 3.4);
   }
@@ -829,7 +667,6 @@ class EppingWalkGame {
     this.world.triggerGdayRing(this.playerPos);
     this.spawnFloatingPopup("G'day! 👋", undefined, 'gold');
 
-    // 1. Friendly NPC Waves (Dad, Lollipop Supervisor, Teacher within 10m)
     const npcs: { id: 'dad' | 'lollipop' | 'teacher'; label: string; pos: Vec2 }[] = [
       { id: 'dad', label: 'Dad', pos: WORLD_NPC_POSITIONS.dad },
       { id: 'lollipop', label: 'Lollipop Supervisor', pos: WORLD_NPC_POSITIONS.lollipop },
@@ -848,11 +685,7 @@ class EppingWalkGame {
       }
     }
 
-    // 2. Sydney Metro Train Horn reaction!
-    if (
-      this.playerPos.x < 12 &&
-      Math.abs(this.world.trainZ - this.playerPos.z) < 32
-    ) {
+    if (this.playerPos.x < 12 && Math.abs(this.world.trainZ - this.playerPos.z) < 32) {
       gameAudio.playTrainHorn();
       if (!this.metroHonkedThisRun) {
         this.metroHonkedThisRun = true;
@@ -862,7 +695,6 @@ class EppingWalkGame {
       }
     }
 
-    // 3. Nearby live Traffic Car friendly beep!
     for (const v of this.latestVehicles) {
       if (Math.hypot(this.playerPos.x - v.x, this.playerPos.z - v.z) < 9.0) {
         gameAudio.playCarBeep();
@@ -870,58 +702,97 @@ class EppingWalkGame {
       }
     }
 
-    // 4. Cheeky Magpie Taunt (Epping Oval or Magpie Chaos!)
     const nearMagpie =
-      (this.playerPos.z >= -80 && this.playerPos.z <= -30 && this.playerPos.x >= 44) ||
-      this.gameMode === 'magpie-chaos';
+      this.playerPos.z >= -80 && this.playerPos.z <= -30 && this.playerPos.x >= 44;
     if (nearMagpie && this.world.tauntMagpie(this.playerPos)) {
       gameAudio.playMagpieAlert();
       this.showToast('😈 Cheeky! You taunted the magpie — press [E] Shield for +300!', 2.6);
     }
   }
 
-  private updateHudCounters(): void {
-    const meta = MODE_META[this.gameMode];
-    this.hudModeBadgeEl.textContent = meta.badge;
+  private activatePowerUp(kind: PowerUpKind, worldPos: THREE.Vector3): void {
+    gameAudio.playBlockBonk();
+    gameAudio.playPowerUp();
+    this.world.triggerCameraShake(0.24, 0.18);
 
-    if (this.gameMode === 'speedrun') {
-      this.questCounterEl.textContent = '🏁 Non-Stop Speedrun';
+    if (kind === 'turbo') {
+      this.turboTimer = 7.0;
+      this.stamina = 100;
+      this.spawnFloatingPopup('⚡ TURBO SNEAKERS!', worldPos, 'cyan');
+      this.showToast('⚡ Turbo Sneakers! Zoom down the footpath for 7 seconds!', 3.0);
+    } else if (kind === 'magnet') {
+      this.magnetTimer = 10.0;
+      this.spawnFloatingPopup('🧲 STAR MAGNET!', worldPos, 'purple');
+      this.showToast('🧲 Star Magnet! Every nearby star & ring zips right to you!', 3.0);
+    } else if (kind === 'star-shield') {
+      this.starShieldTimer = 14.0;
+      this.spawnFloatingPopup('⭐ STAR SHIELD!', worldPos, 'gold');
+      this.showToast('⭐ Orbiting Star Shield! Auto-deflects magpies & cones!', 3.0);
     } else {
-      const done = this.activeQuests.filter((q) => q.completed).length;
-      this.questCounterEl.textContent = `${done} / ${this.activeQuests.length} Safety Quests`;
+      this.actionScore += 100;
+      this.spawnFloatingPopup('🎉 STAR FOUNTAIN!', worldPos, 'gold');
+      this.showToast('🎉 Star Fountain! Grab the bouncy golden bonus stars!', 2.8);
     }
+  }
+
+  private updateHudCounters(): void {
+    const done = this.activeQuests.filter((q) => q.completed).length;
+    this.questCounterEl.textContent = `${done} / ${this.activeQuests.length} Safety Quests`;
     this.legBadgeEl.textContent = getLegLabelForPos(this.playerPos);
 
-    // Hearts
     const full = '❤️'.repeat(this.hearts);
     const empty = '🖤'.repeat(Math.max(0, MAX_HEARTS - this.hearts));
     this.hudHeartsEl.textContent = `${full}${empty}`;
 
-    // Score & Combo
     this.hudScoreEl.textContent = this.getCurrentTotalScore().toLocaleString();
     const mult = Math.min(4, Math.max(1, this.comboCount));
-    if (mult >= 2 && this.comboTimer > 0) {
+    if (this.superFeverTimer > 0) {
+      this.hudComboEl.classList.remove('hidden');
+      this.hudComboEl.classList.add('fever');
+      this.hudComboEl.textContent = `🌟 x${this.comboCount} FEVER`;
+    } else if (mult >= 2 && this.comboTimer > 0) {
       this.hudComboEl.classList.remove('hidden');
       this.hudComboEl.classList.toggle('fever', mult >= 4);
-      this.hudComboEl.textContent = mult >= 4 ? 'x4 FEVER!' : `x${mult}`;
+      this.hudComboEl.textContent = mult >= 4 ? `x4 (${this.comboCount})` : `x${mult}`;
     } else {
       this.hudComboEl.classList.add('hidden');
+    }
+
+    // Active Power-Up / Super Fever HUD pill
+    if (this.superFeverTimer > 0) {
+      this.hudPowerupEl.classList.remove('hidden');
+      this.hudPowerupEl.classList.add('powerup-fever');
+      this.hudPowerupEl.textContent = `🌟 SUPER FEVER!! ${this.superFeverTimer.toFixed(1)}s`;
+    } else {
+      this.hudPowerupEl.classList.remove('powerup-fever');
+      const pills: string[] = [];
+      if (this.turboTimer > 0) pills.push(`⚡ Turbo ${this.turboTimer.toFixed(1)}s`);
+      if (this.magnetTimer > 0) pills.push(`🧲 Magnet ${this.magnetTimer.toFixed(1)}s`);
+      if (this.starShieldTimer > 0) pills.push(`⭐ Star Shield ${this.starShieldTimer.toFixed(1)}s`);
+      if (this.bakeryBoostTimer > 0) pills.push(`🥐 Bakery Boost ${this.bakeryBoostTimer.toFixed(1)}s`);
+      if (pills.length > 0) {
+        this.hudPowerupEl.classList.remove('hidden');
+        this.hudPowerupEl.textContent = pills.join('  •  ');
+      } else {
+        this.hudPowerupEl.classList.add('hidden');
+      }
     }
 
     // School Bell Countdown Clock (8:55 AM -> 9:00 AM over 180s)
     const remaining = Math.max(0, SCHOOL_BELL_TOTAL_SEC - this.runElapsedSec);
     const remMins = Math.floor(remaining / 60);
     const remSecs = Math.floor(remaining % 60);
-    const schoolMinutesPast855 = Math.min(5, Math.floor((this.runElapsedSec / SCHOOL_BELL_TOTAL_SEC) * 5));
+    const schoolMinutesPast855 = Math.min(
+      5,
+      Math.floor((this.runElapsedSec / SCHOOL_BELL_TOTAL_SEC) * 5)
+    );
     const clockHour = schoolMinutesPast855 >= 5 ? '9:00' : `8:${(55 + schoolMinutesPast855).toString()}`;
     this.hudClockEl.textContent = `🔔 ${clockHour} · ${remMins}:${remSecs.toString().padStart(2, '0')}`;
     this.hudClockEl.classList.toggle('clock-urgent', remaining <= 30);
 
-    // Stars & Photos
-    this.hudStarsEl.textContent = `⭐ ${this.runStars}/36`;
+    this.hudStarsEl.textContent = `⭐ ${this.runStars}`;
     this.hudPhotosEl.textContent = `📷 ${this.runPhotos}/4`;
 
-    // Stamina bar & Action Pad visual states
     this.staminaFillEl.style.width = `${Math.round(this.stamina)}%`;
     this.btnShield.classList.toggle('is-active', this.shieldTimer > 0);
     this.btnShield.classList.toggle('is-cooldown', this.shieldTimer <= 0 && this.shieldCooldown > 0);
@@ -930,7 +801,7 @@ class EppingWalkGame {
     this.btnSnap.classList.toggle('is-ready', this.nearbyPhotoSpot !== null);
   }
 
-  private showToast(msg: string, durationSec = 3.4): void {
+  private showToast(msg: string, durationSec = 3.2): void {
     this.toastEl.textContent = msg;
     this.toastEl.classList.remove('hidden');
     this.toastTimer = durationSec;
@@ -948,7 +819,6 @@ class EppingWalkGame {
       }
     }
 
-    // Update live Fast Thinker timer text inside Choice Modal
     if (this.phase === 'choice') {
       const elapsedChoiceSec = (performance.now() - this.choiceOpenedAtMs) / 1000;
       const remFast = Math.max(0, 6.0 - elapsedChoiceSec);
@@ -989,21 +859,33 @@ class EppingWalkGame {
         this.kerbStillTimer = 0;
       }
 
+      this.updateNeighborhoodSetPieces(dt, isSprinting || this.isSpeedBoosted());
       this.updateLegCheckpoints();
       this.checkScenarioTriggers();
       this.checkSchoolGateGoal();
     }
 
     const lookAnimT = this.lookAnimTimer > 0 ? 1 - this.lookAnimTimer / 0.9 : 0;
+    const doubleJumpFlipRad =
+      this.doubleJumpFlipTimer > 0
+        ? (1 - this.doubleJumpFlipTimer / 0.42) * Math.PI * 2
+        : 0;
+    const turboOrBoostActive = this.isSpeedBoosted();
+
     this.world.setPlayerTransform(
       this.playerPos,
       this.playerHeading,
       {
         isMoving,
         isSprinting,
+        turboOrBoostActive,
+        superFeverActive: this.superFeverTimer > 0,
         jumpHeight: this.jumpHeight,
+        doubleJumpFlipRad,
         squashY: this.squashY,
         shieldActive: this.shieldTimer > 0,
+        starShieldActive: this.starShieldTimer > 0,
+        magnetActive: this.magnetTimer > 0,
         invulnActive: this.invulnTimer > 0,
         lookAnimT
       },
@@ -1019,6 +901,10 @@ class EppingWalkGame {
       {
         jumpHeight: this.jumpHeight,
         shieldActive: this.shieldTimer > 0,
+        starShieldActive: this.starShieldTimer > 0,
+        magnetActive: this.magnetTimer > 0,
+        superFeverActive: this.superFeverTimer > 0,
+        boostFovActive: this.boostPadTimer > 0 || this.turboTimer > 0 || this.hoopBoostTimer > 0,
         invulnActive: this.invulnTimer > 0,
         walkingPhase: this.phase === 'walking'
       }
@@ -1026,29 +912,20 @@ class EppingWalkGame {
 
     this.latestVehicles = worldStep.vehicles;
 
-    if (worldStep.lightningFlash) {
-      gameAudio.playThunder();
-      this.triggerScreenFlash(this.lightningFlashEl, 240);
-    }
-
-    // Handle live gameplay extras events (stars, gems, puddles, magpie, photo spots)
     if (this.phase === 'walking') {
       this.handleExtrasEvents(worldStep.extrasEvents);
       this.updateHudCounters();
     }
 
-    // Update road crossing / magpie alert banner
     this.updateCrossingBanner(
       worldStep.activeCrossingId,
       worldStep.extrasEvents.magpieWarningActive
     );
 
-    // Handle live vehicle collision on roadway (FRUSTRATION-FREE — never forces Home restart!)
     if (this.phase === 'walking' && worldStep.hitByVehicle && this.invulnTimer <= 0) {
       this.handleVehicleHit(worldStep.activeCrossingId);
     }
 
-    // Update live Google-Maps-style Epping minimap
     this.minimap.render({
       playerPos: this.playerPos,
       playerHeading: this.playerHeading,
@@ -1070,14 +947,36 @@ class EppingWalkGame {
     requestAnimationFrame(this.loop);
   };
 
+  private isSpeedBoosted(): boolean {
+    return (
+      this.turboTimer > 0 ||
+      this.boostPadTimer > 0 ||
+      this.bakeryBoostTimer > 0 ||
+      this.hoopBoostTimer > 0 ||
+      this.superFeverTimer > 0
+    );
+  }
+
   private updateActionTimers(dt: number): void {
     if (this.wetShoesTimer > 0) this.wetShoesTimer = Math.max(0, this.wetShoesTimer - dt);
     if (this.invulnTimer > 0) this.invulnTimer = Math.max(0, this.invulnTimer - dt);
     if (this.lookAnimTimer > 0) this.lookAnimTimer = Math.max(0, this.lookAnimTimer - dt);
     if (this.gdayCooldown > 0) this.gdayCooldown = Math.max(0, this.gdayCooldown - dt);
+    if (this.doubleJumpFlipTimer > 0) {
+      this.doubleJumpFlipTimer = Math.max(0, this.doubleJumpFlipTimer - dt);
+    }
     if (this.staminaExhaustCooldown > 0) {
       this.staminaExhaustCooldown = Math.max(0, this.staminaExhaustCooldown - dt);
     }
+    if (this.turboTimer > 0) this.turboTimer = Math.max(0, this.turboTimer - dt);
+    if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
+    if (this.starShieldTimer > 0) this.starShieldTimer = Math.max(0, this.starShieldTimer - dt);
+    if (this.superFeverTimer > 0) this.superFeverTimer = Math.max(0, this.superFeverTimer - dt);
+    if (this.boostPadTimer > 0) this.boostPadTimer = Math.max(0, this.boostPadTimer - dt);
+    if (this.bakeryBoostTimer > 0) this.bakeryBoostTimer = Math.max(0, this.bakeryBoostTimer - dt);
+    if (this.hoopBoostTimer > 0) this.hoopBoostTimer = Math.max(0, this.hoopBoostTimer - dt);
+    if (this.springCarryTimer > 0) this.springCarryTimer = Math.max(0, this.springCarryTimer - dt);
+    if (this.stumbleTimer > 0) this.stumbleTimer = Math.max(0, this.stumbleTimer - dt);
 
     if (this.shieldTimer > 0) {
       this.shieldTimer = Math.max(0, this.shieldTimer - dt);
@@ -1101,20 +1000,23 @@ class EppingWalkGame {
       this.jumpPhaseTimer -= dt;
       this.squashY = 0.84;
       if (this.jumpPhaseTimer <= 0) {
+        const feverBoost = this.superFeverTimer > 0 ? 1.18 : 1.0;
         this.jumpPhase = 'airborne';
-        this.jumpVelY = 8.4; // Peak ~1.55m with g = 22.8
+        this.jumpVelY = 8.4 * feverBoost;
         this.squashY = 1.28;
         gameAudio.playJump();
       }
     } else if (this.jumpPhase === 'airborne') {
       this.jumpHeight += this.jumpVelY * dt;
       this.jumpVelY -= 22.8 * dt;
-      const stretchFactor = Math.max(0, Math.min(1, Math.abs(this.jumpVelY) / 8.4));
-      this.squashY = 1.0 + 0.28 * stretchFactor;
+      const stretchFactor = Math.max(0, Math.min(1, Math.abs(this.jumpVelY) / 9.2));
+      this.squashY = 1.0 + 0.3 * stretchFactor;
 
       if (this.jumpHeight <= 0) {
         this.jumpHeight = 0;
         this.jumpVelY = 0;
+        this.doubleJumpUsed = false;
+        this.doubleJumpFlipTimer = 0;
         this.jumpPhase = 'landing';
         this.jumpPhaseTimer = 0.22;
         this.squashY = 0.72;
@@ -1133,19 +1035,95 @@ class EppingWalkGame {
     }
   }
 
+  private updateNeighborhoodSetPieces(dt: number, fastRunning: boolean): void {
+    // 1. Leg 2: RACE THE SYDNEY METRO!
+    const onPembroke =
+      this.playerPos.x < 6 && this.playerPos.z >= -18 && this.playerPos.z <= 52;
+    const trainNearby = Math.abs(this.world.trainZ - this.playerPos.z) < 32;
+
+    if (!this.metroRaceWon && onPembroke && (trainNearby || this.metroRaceActive)) {
+      if (!this.metroRaceActive && trainNearby) {
+        this.metroRaceActive = true;
+        this.metroRaceSprintSec = 0;
+        gameAudio.playTrainHorn();
+        this.showToast('🚆 RACE THE SYDNEY METRO! Hold [Shift] or hit a Boost Pad for 3s!', 3.6);
+      }
+      if (this.metroRaceActive) {
+        if (fastRunning) {
+          this.metroRaceSprintSec += dt;
+          if (this.metroRaceSprintSec >= 3.0) {
+            this.metroRaceWon = true;
+            this.metroRaceActive = false;
+            this.actionScore += 350;
+            gameAudio.playTrainHorn();
+            gameAudio.playSafeSuccess();
+            this.world.triggerCameraShake(0.26, 0.22);
+            this.spawnFloatingPopup('🏆 BEAT THE METRO!! +350', undefined, 'purple');
+            this.showToast('🏆 YOU BEAT THE SYDNEY METRO!! +350 pts!', 3.8);
+          }
+        }
+      }
+    } else if (!onPembroke) {
+      this.metroRaceActive = false;
+    }
+
+    // 2. Leg 4: Lollipop Supervisor High-Five!
+    if (!this.lollipopHighFived) {
+      const dist = Math.hypot(
+        this.playerPos.x - WORLD_NPC_POSITIONS.lollipop.x,
+        this.playerPos.z - WORLD_NPC_POSITIONS.lollipop.z
+      );
+      if (dist <= 4.5) {
+        this.lollipopHighFived = true;
+        this.actionScore += 200;
+        this.world.boostNpcWave('lollipop');
+        this.world.extras.spawnBurst(
+          new THREE.Vector3(WORLD_NPC_POSITIONS.lollipop.x, 1.8, WORLD_NPC_POSITIONS.lollipop.z),
+          '#fde047',
+          22,
+          5.0
+        );
+        gameAudio.playHighFive();
+        this.spawnFloatingPopup('✋ High-Five! +200', undefined, 'gold');
+        this.showToast('✋ High-Five with the Lollipop Supervisor! +200 pts!', 3.2);
+      }
+    }
+  }
+
   private handleExtrasEvents(ev: ReturnType<EppingWorld['update']>['extrasEvents']): void {
-    // 1. Collectible Stars & Jacaranda Super Gems
+    // 1. Collectibles (Stars, Gems, Sonic Rings, Fountain Stars) + SUPER FEVER trigger at 8+ Combo!
     for (const item of ev.collectedItems) {
       this.runStars += 1;
       this.comboCount += 1;
-      this.comboTimer = 3.6;
+      this.comboTimer = 4.0;
+
+      if (this.comboCount >= 8 && this.superFeverTimer <= 0) {
+        this.superFeverTimer = 8.0;
+        this.stamina = 100;
+        gameAudio.playFeverStart();
+        this.world.triggerCameraShake(0.28, 0.24);
+        this.spawnFloatingPopup('🌟 SUPER FEVER MODE!!', undefined, 'purple');
+        this.showToast('🌟 SUPER FEVER MODE! Turbo Speed + Rainbow Magnet + Auto-Shield!', 3.6);
+      }
+
       const mult = Math.min(4, this.comboCount);
       const pts = item.basePoints * mult;
       this.actionScore += pts;
-      gameAudio.playStarCollect(this.comboCount);
+      if (item.kind === 'ring') {
+        gameAudio.playRingCollect(this.comboCount);
+      } else {
+        gameAudio.playStarCollect(this.comboCount);
+      }
 
-      const comboText = mult >= 4 ? ' x4 FEVER!' : mult >= 2 ? ` x${mult}!` : '';
-      const prefix = item.kind === 'gem' ? '💎 ' : '⭐ ';
+      const comboText =
+        this.superFeverTimer > 0
+          ? ' 🌟FEVER!'
+          : mult >= 4
+            ? ' x4!'
+            : mult >= 2
+              ? ` x${mult}!`
+              : '';
+      const prefix = item.kind === 'gem' ? '💎 ' : item.kind === 'ring' ? '⭕ ' : '⭐ ';
       this.spawnFloatingPopup(
         `${prefix}+${pts}${comboText}`,
         item.worldPos.clone().add(new THREE.Vector3(0, 0.7, 0)),
@@ -1153,26 +1131,143 @@ class EppingWalkGame {
       );
     }
 
-    // 2. Rain Puddles (Wet Shoes vs Clean Jump!)
+    // 2. Mario `?` Mystery Block Bonk!
+    if (ev.blockBonked) {
+      this.activatePowerUp(ev.blockBonked.powerUp, ev.blockBonked.worldPos);
+    }
+
+    // 3. Sonic Spring Bounce Pad -> High Soar Through Golden Ring Arc!
+    if (ev.springLaunched) {
+      this.jumpPhase = 'airborne';
+      this.jumpVelY = 12.6; // Peak ~3.45m right through aerial Golden Ring Arc!
+      this.doubleJumpUsed = false;
+      this.doubleJumpFlipTimer = 0;
+      this.squashY = 1.34;
+      this.springCarryTimer = 0.72;
+      this.springCarryDir = { x: ev.springLaunched.dirX, z: ev.springLaunched.dirZ };
+      gameAudio.playSpringBounce();
+      this.world.triggerCameraShake(0.24, 0.18);
+      this.spawnFloatingPopup('🌀 BOING!!', undefined, 'gold');
+    }
+
+    // 4. Leg 2 Jacaranda Petal Vortex Lift!
+    if (ev.vortexLaunched) {
+      this.jumpPhase = 'airborne';
+      this.jumpVelY = 12.5;
+      this.doubleJumpUsed = false;
+      this.squashY = 1.32;
+      gameAudio.playSpringBounce();
+      this.world.triggerCameraShake(0.22, 0.18);
+      this.spawnFloatingPopup('🌸 PETAL VORTEX!', undefined, 'purple');
+      this.showToast('🌸 Jacaranda Petal Vortex! Grab the secret sky stars!', 2.6);
+    }
+
+    // 5. Sonic Dash Boost Pad!
+    if (ev.boostPadTriggered) {
+      this.boostPadTimer = 1.8;
+      this.boostPadDir = { x: ev.boostPadTriggered.dirX, z: ev.boostPadTriggered.dirZ };
+      this.actionScore += 100;
+      gameAudio.playBoostPad();
+      this.world.triggerCameraShake(0.22, 0.16);
+      this.spawnFloatingPopup('⚡ SPEED BOOST! +100', undefined, 'cyan');
+    }
+
+    // 6. Giant Rainbow Style Hoops!
+    if (ev.styleHoopPassed) {
+      this.actionScore += 200;
+      this.hoopBoostTimer = 1.25;
+      gameAudio.playStyleHoop();
+      this.world.triggerCameraShake(0.26, 0.2);
+      this.spawnFloatingPopup('🌈 STYLE HOOP! +200', undefined, 'purple');
+      this.showToast('🌈 Awesome Style Hoop Jump! +200 pts + Speed Burst!', 2.8);
+    }
+
+    // 7. Leg 1 Golden Epping Bakery Sausage Roll!
+    if (ev.bakeryRollGrabbed) {
+      this.stamina = 100;
+      this.bakeryBoostTimer = 4.0;
+      this.actionScore += 150;
+      gameAudio.playBakeryBoost();
+      this.spawnFloatingPopup('🥐 Bakery Boost! +150', undefined, 'gold');
+      this.showToast('🥐 Golden Epping Bakery Sausage Roll! Full Stamina + 4s Speed Burst!', 3.2);
+    }
+
+    // 8. Leg 3 Interactive Epping Oval Soccer Ball Kick-Back!
+    if (ev.soccerBallKicked) {
+      this.actionScore += 200;
+      gameAudio.playBallKick();
+      this.world.triggerCameraShake(0.32, 0.22);
+      this.spawnFloatingPopup('⚽ GOAL! Nice Kick! +200', undefined, 'gold');
+      this.showToast('⚽ GOAL! You booted the soccer ball right back onto Epping Oval! +200', 3.4);
+    }
+
+    // 9. 3 Secret Hidden Golden Koalas!
+    if (ev.koalaDiscovered) {
+      this.runKoalas = ev.koalaDiscovered.index;
+      this.actionScore += 250;
+      gameAudio.playKoalaChirp();
+      this.spawnFloatingPopup(
+        `🐨 Secret Koala (${ev.koalaDiscovered.index}/${ev.koalaDiscovered.total})! +250`,
+        ev.koalaDiscovered.worldPos,
+        'gold'
+      );
+      this.showToast(
+        `🐨 Secret Golden Koala Discovered (${ev.koalaDiscovered.index}/${ev.koalaDiscovered.total})! +250 pts!`,
+        3.2
+      );
+    }
+
+    // 10. Playful Obstacles (Jumpable Cones & Ball — playful bump, ZERO heart loss!)
+    if (ev.obstacleHopped) {
+      this.actionScore += 75;
+      gameAudio.playStarCollect(3);
+      this.spawnFloatingPopup('🦘 Nice Hop! +75', undefined, 'gold');
+    }
+    if (ev.obstacleStarSmashed) {
+      this.actionScore += 100;
+      if (this.superFeverTimer <= 0) {
+        this.starShieldTimer = 0; // Consumed single-use Orbiting Star Shield
+      }
+      gameAudio.playPowerUp();
+      this.world.triggerCameraShake(0.24, 0.16);
+      this.spawnFloatingPopup('⭐ Star Smash! +100', undefined, 'gold');
+    }
+    if (ev.obstacleBumped) {
+      this.stumbleTimer = 0.78;
+      this.stumbleVel = { x: ev.obstacleBumped.pushX * 4.5, z: ev.obstacleBumped.pushZ * 4.5 };
+      gameAudio.playObstacleBump();
+      this.world.triggerCameraShake(0.2, 0.14);
+      this.spawnFloatingPopup('💥 Boing! Jump [Space]!', undefined, 'cyan');
+    }
+
+    // 11. Rain Puddles (Wet Shoes vs Clean Jump!)
     if (ev.cleanPuddleJump) {
       this.actionScore += 75;
       gameAudio.playStarCollect(3);
       this.spawnFloatingPopup('🦘 Clean Jump! +75', undefined, 'gold');
-      this.showToast('🦘 Clean Jump over the rain puddle! +75 pts', 2.4);
     }
     if (ev.puddleSplash) {
       this.wetShoesTimer = 1.8;
       gameAudio.playSplash();
       this.spawnFloatingPopup('💧 Wet Shoes!', undefined, 'cyan');
-      this.showToast('💧 Wet Shoes! Press [Space] to jump cleanly over rain puddles!', 2.5);
+      this.showToast('💧 Wet Shoes! Press [Space] to jump cleanly over rain puddles!', 2.4);
     }
 
-    // 3. Live Swooping Magpie Event
+    // 12. Live Swooping Magpie Event
     this.magpieWarningActive = ev.magpieWarningActive;
     if (ev.magpieAlertStarted) {
       gameAudio.playMagpieAlert();
     }
-    if (ev.magpieTauntBlocked) {
+    if (ev.magpieStarShieldBlocked) {
+      this.actionScore += 250;
+      if (this.superFeverTimer <= 0) {
+        this.starShieldTimer = 0;
+      }
+      gameAudio.playSafeSuccess();
+      this.world.triggerCameraShake(0.24, 0.18);
+      this.spawnFloatingPopup('⭐ Star Shield Block! +250', undefined, 'gold');
+      this.showToast('⭐ Your Orbiting Star Shield deflected the swooping magpie! +250!', 3.2);
+    } else if (ev.magpieTauntBlocked) {
       this.actionScore += 300;
       gameAudio.playSafeSuccess();
       this.spawnFloatingPopup('😈 Magpie Bait! +300', undefined, 'purple');
@@ -1194,7 +1289,7 @@ class EppingWalkGame {
         this.openFrustrationFreeLesson({
           tag: 'MAGPIE SAFETY TIP — REFILL HEARTS & CONTINUE!',
           title: 'Protect Your Head From Spring Magpies!',
-          body: 'When a magpie swoops, press [E] (or tap Shield) to raise your golden Hat Shield and walk calmly out of its territory. Let’s refill your hearts and keep walking!',
+          body: 'When a magpie swoops, press [E] (or tap Shield) to raise your golden Hat Shield and walk calmly out of its territory. Let’s refill your hearts and keep going!',
           action: {
             kind: 'kerb-continue',
             safePos: { ...this.playerPos },
@@ -1211,7 +1306,7 @@ class EppingWalkGame {
       }
     }
 
-    // 4. Sydney Discovery Photo Spot Proximity Prompt
+    // 13. Sydney Discovery Photo Spot Proximity Prompt
     this.nearbyPhotoSpot = ev.nearbyPhotoSpot;
     if (ev.nearbyPhotoSpot) {
       this.photoPromptEl.textContent = `📷 Press [F] or tap Snap — ${ev.nearbyPhotoSpot.label}!`;
@@ -1260,10 +1355,34 @@ class EppingWalkGame {
   }
 
   private updatePlayerMovement(dt: number): { isMoving: boolean; isSprinting: boolean } {
+    // 1. Playful brief knockback stumble from bumping a cone/ball
+    if (this.stumbleTimer > 0) {
+      const decay = this.stumbleTimer / 0.78;
+      this.playerPos = clampToWalkable(
+        this.playerPos.x + this.stumbleVel.x * decay * dt,
+        this.playerPos.z + this.stumbleVel.z * decay * dt
+      );
+      return { isMoving: false, isSprinting: false };
+    }
+
+    // 2. Automatic Sonic Dash Boost Pad burst along safe footpath!
+    if (this.boostPadTimer > 0) {
+      const speed = 13.2;
+      const next = clampToWalkable(
+        this.playerPos.x + this.boostPadDir.x * speed * dt,
+        this.playerPos.z + this.boostPadDir.z * speed * dt
+      );
+      this.playerPos = next;
+      this.playerHeading = Math.atan2(this.boostPadDir.x, this.boostPadDir.z);
+      if (this.jumpHeight < 0.05) {
+        this.tickFootstepSound(dt, true);
+      }
+      return { isMoving: true, isSprinting: true };
+    }
+
     let moveX = 0;
     let moveZ = 0;
 
-    // Camera-aligned WASD / Arrow movement so Up always walks visually UP-screen
     this.world.camera.getWorldDirection(this.camForward);
     this.camForward.y = 0;
     if (this.camForward.lengthSq() > 0.0001) {
@@ -1295,6 +1414,12 @@ class EppingWalkGame {
       moveZ -= this.camRight.z;
     }
 
+    // Gentle forward carry while soaring off a Sonic Spring Pad!
+    if (this.springCarryTimer > 0 && Math.hypot(moveX, moveZ) < 0.1) {
+      moveX = this.springCarryDir.x;
+      moveZ = this.springCarryDir.z;
+    }
+
     const wantsSprint =
       this.pressedKeys.has('ShiftLeft') ||
       this.pressedKeys.has('ShiftRight') ||
@@ -1303,17 +1428,27 @@ class EppingWalkGame {
     const canSprint =
       wantsSprint && isInputMoving && this.stamina > 0.5 && this.staminaExhaustCooldown <= 0;
 
-    if (canSprint) {
+    if (canSprint && this.superFeverTimer <= 0 && this.turboTimer <= 0) {
       this.stamina = Math.max(0, this.stamina - 32 * dt);
       if (this.stamina <= 0.1) {
         this.staminaExhaustCooldown = 0.45;
       }
     } else {
-      this.stamina = Math.min(100, this.stamina + 24 * dt);
+      this.stamina = Math.min(100, this.stamina + 26 * dt);
     }
 
-    const baseSpeed = canSprint ? 11.2 : 7.4;
-    const speed = this.wetShoesTimer > 0 ? baseSpeed * 0.58 : baseSpeed;
+    let baseSpeed = canSprint ? 11.2 : 7.4;
+    if (this.superFeverTimer > 0) baseSpeed = Math.max(baseSpeed, 12.5);
+    else if (this.turboTimer > 0) baseSpeed = Math.max(baseSpeed, 12.2);
+    else if (this.hoopBoostTimer > 0) baseSpeed = Math.max(baseSpeed, 11.8);
+    else if (this.bakeryBoostTimer > 0) baseSpeed = Math.max(baseSpeed, 11.4);
+
+    if (this.springCarryTimer > 0 && Math.hypot(moveX, moveZ) > 0.05 && !wantsSprint) {
+      baseSpeed = Math.min(baseSpeed, 7.6);
+    }
+
+    const speed =
+      this.wetShoesTimer > 0 && this.superFeverTimer <= 0 ? baseSpeed * 0.58 : baseSpeed;
 
     if (Math.hypot(moveX, moveZ) > 0.05) {
       const len = Math.hypot(moveX, moveZ);
@@ -1323,17 +1458,14 @@ class EppingWalkGame {
         this.playerPos.x + nx * speed * dt,
         this.playerPos.z + nz * speed * dt
       );
-      const movedDist = Math.hypot(
-        next.x - this.playerPos.x,
-        next.z - this.playerPos.z
-      );
+      const movedDist = Math.hypot(next.x - this.playerPos.x, next.z - this.playerPos.z);
       this.playerPos = next;
       if (movedDist > 0.002) {
         this.playerHeading = Math.atan2(nx, nz);
         if (this.jumpHeight < 0.05) {
-          this.tickFootstepSound(dt, canSprint);
+          this.tickFootstepSound(dt, canSprint || this.isSpeedBoosted());
         }
-        return { isMoving: true, isSprinting: canSprint };
+        return { isMoving: true, isSprinting: canSprint || this.isSpeedBoosted() };
       }
       return { isMoving: false, isSprinting: false };
     }
@@ -1363,9 +1495,9 @@ class EppingWalkGame {
       this.playerPos = next;
       this.playerHeading = Math.atan2(moveDx, moveDz);
       if (this.jumpHeight < 0.05) {
-        this.tickFootstepSound(dt, canSprint);
+        this.tickFootstepSound(dt, canSprint || this.isSpeedBoosted());
       }
-      return { isMoving: true, isSprinting: canSprint };
+      return { isMoving: true, isSprinting: canSprint || this.isSpeedBoosted() };
     }
 
     return { isMoving: false, isSprinting: false };
@@ -1388,11 +1520,26 @@ class EppingWalkGame {
       return;
     }
 
+    this.crossingBannerEl.classList.remove(
+      'banner-danger',
+      'banner-safe',
+      'banner-magpie',
+      'banner-metro'
+    );
+
     if (magpieWarning) {
-      this.crossingBannerEl.classList.remove('hidden', 'banner-danger', 'banner-safe');
+      this.crossingBannerEl.classList.remove('hidden');
       this.crossingBannerEl.classList.add('banner-magpie');
       this.crossingBannerEl.textContent =
         '🐦 MAGPIE SWOOP! Press [E] or tap Shield NOW!';
+      return;
+    }
+
+    if (this.metroRaceActive && !this.metroRaceWon && !crossingId) {
+      const pct = Math.min(100, Math.round((this.metroRaceSprintSec / 3.0) * 100));
+      this.crossingBannerEl.classList.remove('hidden');
+      this.crossingBannerEl.classList.add('banner-metro');
+      this.crossingBannerEl.textContent = `🚆 RACE THE METRO! Hold [Shift] / Boost (${pct}%)`;
       return;
     }
 
@@ -1401,13 +1548,7 @@ class EppingWalkGame {
       return;
     }
 
-    this.crossingBannerEl.classList.remove(
-      'hidden',
-      'banner-danger',
-      'banner-safe',
-      'banner-magpie'
-    );
-
+    this.crossingBannerEl.classList.remove('hidden');
     const lookHint = this.lookedCrossings.has(crossingId)
       ? ''
       : ' · Press [Q] to Look R&L (+150)';
@@ -1425,8 +1566,6 @@ class EppingWalkGame {
   }
 
   private checkScenarioTriggers(): void {
-    if (this.gameMode === 'speedrun') return;
-
     if (!this.checklistDone) {
       const d = Math.hypot(
         this.playerPos.x - DAD_CHECKLIST_SCENARIO.triggerPos.x,
@@ -1459,6 +1598,7 @@ class EppingWalkGame {
     this.clickTarget = null;
     this.pressedKeys.clear();
     this.pointerSprintHeld = false;
+    this.boostPadTimer = 0;
     this.crossingBannerEl.classList.add('hidden');
     this.photoPromptEl.classList.add('hidden');
 
@@ -1481,7 +1621,6 @@ class EppingWalkGame {
     this.choiceTitleEl.textContent = scenario.title;
     this.choiceQuestionEl.textContent = scenario.promptQuestion;
 
-    // Shuffle 3 choices cleanly for random quests (keep Dad's checklist order natural)
     const options: ScenarioChoice[] = [...scenario.choices];
     if (!scenario.isIntroChecklist) {
       for (let i = options.length - 1; i > 0; i -= 1) {
@@ -1510,8 +1649,6 @@ class EppingWalkGame {
     this.choiceModal.classList.add('hidden');
 
     if (!choice.isSafe) {
-      // FRUSTRATION-FREE MISSION FAILURE: NEVER send player back to Home!
-      // Deduct 1 heart, break combo, explain why unsafe, and retry THIS EXACT QUEST right here!
       this.hearts = Math.max(0, this.hearts - 1);
       this.comboCount = 0;
       this.comboTimer = 0;
@@ -1546,7 +1683,7 @@ class EppingWalkGame {
       this.checklistDone = true;
       this.spawnFloatingPopup(`🧢 +${basePts} READY!`, undefined, 'gold');
       this.showToast(
-        `✅ ${choice.feedbackTitle} Follow the golden chevrons along Oxford St!`,
+        `✅ ${choice.feedbackTitle} Jump into ? Blocks & Springs along Oxford St!`,
         4.2
       );
     } else {
@@ -1563,7 +1700,7 @@ class EppingWalkGame {
       );
       this.showToast(
         `${scenario.badgeIcon} ${choice.feedbackTitle}! +${basePts}${fastBanner}`,
-        4.6
+        4.4
       );
     }
 
@@ -1589,6 +1726,7 @@ class EppingWalkGame {
     this.hearts = Math.max(0, this.hearts - 1);
     this.comboCount = 0;
     this.comboTimer = 0;
+    this.boostPadTimer = 0;
     gameAudio.playHeartLoss();
 
     const safeKerb = this.getSafeKerbForCrossing(crossingId);
@@ -1618,6 +1756,7 @@ class EppingWalkGame {
     this.clickTarget = null;
     this.pressedKeys.clear();
     this.pointerSprintHeld = false;
+    this.boostPadTimer = 0;
     this.choiceModal.classList.add('hidden');
     this.crossingBannerEl.classList.add('hidden');
     this.photoPromptEl.classList.add('hidden');
@@ -1659,7 +1798,6 @@ class EppingWalkGame {
     }
 
     if (action.kind === 'quest-retry') {
-      // Immediately re-open this exact quest's choices right on the spot!
       this.activeScenario = action.scenario;
       this.phase = 'choice';
       this.updateHudCounters();
@@ -1667,7 +1805,6 @@ class EppingWalkGame {
       return;
     }
 
-    // Place safely one step back on the kerb / checkpoint with 2.4s invulnerability blink
     this.playerPos = clampToWalkable(action.safePos.x, action.safePos.z);
     this.playerHeading = action.safeHeading;
     this.invulnTimer = 2.4;
@@ -1694,15 +1831,21 @@ class EppingWalkGame {
 
     if (!inGoal) return;
 
-    if (this.gameMode !== 'speedrun') {
-      const remaining = this.activeQuests.filter((q) => !q.completed).length;
-      if (remaining > 0) {
-        this.showToast(
-          `Almost there! Complete ${remaining} remaining golden Safety Quest${remaining > 1 ? 's' : ''} on the map first.`,
-          3.5
-        );
-        return;
-      }
+    const remaining = this.activeQuests.filter((q) => !q.completed).length;
+    if (remaining > 0) {
+      this.showToast(
+        `Almost there! Complete ${remaining} remaining golden Safety Quest${remaining > 1 ? 's' : ''} on the map first.`,
+        3.5
+      );
+      return;
+    }
+
+    // Mario Flagpole Finish Jump Bonus!
+    const superGateJump = this.jumpHeight > 0.35;
+    if (superGateJump) {
+      this.actionScore += 300;
+      this.world.triggerSuperGateFireworks();
+      this.spawnFloatingPopup('🎌 SUPER GATE JUMP! +300', undefined, 'purple');
     }
 
     // VICTORY CELEBRATION AT EPPING PUBLIC SCHOOL!
@@ -1712,6 +1855,7 @@ class EppingWalkGame {
     this.pointerSprintHeld = false;
     this.crossingBannerEl.classList.add('hidden');
     this.photoPromptEl.classList.add('hidden');
+    this.hudPowerupEl.classList.add('hidden');
 
     gameAudio.playVictory();
     gameAudio.playRankFanfare();
@@ -1719,62 +1863,34 @@ class EppingWalkGame {
 
     const remainingBellSec = Math.max(0, SCHOOL_BELL_TOTAL_SEC - this.runElapsedSec);
     const bellBonus = Math.round(remainingBellSec * 5);
-    const modeMeta = MODE_META[this.gameMode];
-    const subtotal = this.questScore + this.actionScore + bellBonus;
-    const finalScore = Math.round(subtotal * modeMeta.multiplier);
+    const finalScore = this.questScore + this.actionScore + bellBonus;
+    const rank = computeRank(finalScore);
 
-    const summary = recordRunResult({
-      name: this.saveData.playerName,
-      score: finalScore,
-      timeSec: this.runElapsedSec,
-      runStars: this.runStars
-    });
-    this.saveData = summary.save;
-
-    // Populate Victory Modal
-    this.victoryRankBadgeEl.textContent = summary.rank;
-    this.victoryRankBadgeEl.className = `rank-medallion rank-${summary.rank.toLowerCase()}`;
-    this.victoryTitleEl.textContent = `Awesome Walk, ${this.saveData.playerName}!`;
+    this.victoryRankBadgeEl.textContent = rank;
+    this.victoryRankBadgeEl.className = `rank-medallion rank-${rank.toLowerCase()}`;
 
     const mins = Math.floor(this.runElapsedSec / 60);
     const secs = Math.floor(this.runElapsedSec % 60);
-    this.victoryTimeEl.textContent = `${modeMeta.label} (${modeMeta.multiplier.toFixed(1)}×) · Time ${mins}m ${secs.toString().padStart(2, '0')}s · +${this.runStars + summary.rankStarBonus} ⭐`;
+    const koalaText = this.runKoalas > 0 ? ` · 🐨 ${this.runKoalas}/3 Koalas` : '';
+    const jumpText = superGateJump ? ' · 🎌 Super Gate Jump!' : '';
+    this.victoryTimeEl.textContent = `Time ${mins}m ${secs.toString().padStart(2, '0')}s · ⭐ ${this.runStars} Stars/Rings · 📷 ${this.runPhotos}/4 Photos${koalaText}${jumpText}`;
 
-    // Newly Unlocked Hat/Pet celebration banner!
-    const unlockedNames = [
-      ...summary.newlyUnlockedHats.map((h) => `${h.icon} ${h.name}`),
-      ...summary.newlyUnlockedPets.map((p) => `${p.icon} ${p.name}`)
-    ];
-    if (unlockedNames.length > 0) {
-      this.victoryUnlockBannerEl.textContent = `🎉 NEW UNLOCKED: ${unlockedNames.join('  •  ')}! Tap below to equip!`;
-      this.victoryUnlockBannerEl.classList.remove('hidden');
-    } else {
-      this.victoryUnlockBannerEl.classList.add('hidden');
-    }
-
-    // Score Breakdown
     this.victoryBreakdownEl.innerHTML = `
       <div class="breakdown-cell"><span>Safety Quests</span><strong>+${this.questScore}</strong></div>
-      <div class="breakdown-cell"><span>Stars, Photos &amp; Moves</span><strong>+${this.actionScore}</strong></div>
+      <div class="breakdown-cell"><span>Stars, Stunts &amp; Sets</span><strong>+${this.actionScore}</strong></div>
       <div class="breakdown-cell"><span>School Bell Bonus</span><strong>+${bellBonus}</strong></div>
-      <div class="breakdown-cell"><span>Final (${modeMeta.multiplier.toFixed(1)}×)</span><strong>${finalScore.toLocaleString()}</strong></div>
+      <div class="breakdown-cell"><span>Total Score</span><strong>${finalScore.toLocaleString()}</strong></div>
     `;
 
-    // Safety Badges
-    const badges =
-      this.gameMode === 'speedrun'
-        ? [
-            { icon: '🏁', name: 'Speedrun Finisher' },
-            { icon: '⭐', name: `${this.runStars}/36 Stars` },
-            { icon: '📷', name: `${this.runPhotos}/4 Photos` }
-          ]
-        : [
-            { icon: DAD_CHECKLIST_SCENARIO.badgeIcon, name: DAD_CHECKLIST_SCENARIO.badgeName },
-            ...this.activeQuests.map((q) => ({
-              icon: q.scenario.badgeIcon,
-              name: q.scenario.badgeName
-            }))
-          ];
+    const badges = [
+      { icon: DAD_CHECKLIST_SCENARIO.badgeIcon, name: DAD_CHECKLIST_SCENARIO.badgeName },
+      ...this.activeQuests.map((q) => ({
+        icon: q.scenario.badgeIcon,
+        name: q.scenario.badgeName
+      }))
+    ];
+    if (this.metroRaceWon) badges.push({ icon: '🚆', name: 'Metro Racer' });
+    if (superGateJump) badges.push({ icon: '🎌', name: 'Super Gate Jump' });
 
     this.victoryBadgesEl.innerHTML = '';
     for (const b of badges) {
@@ -1783,13 +1899,6 @@ class EppingWalkGame {
       pill.innerHTML = `<span class="badge-icon">${b.icon}</span><span>${b.name}</span>`;
       this.victoryBadgesEl.appendChild(pill);
     }
-
-    this.renderVictoryCosmetics();
-    this.renderLeaderboardList(
-      this.victoryLeaderboardEl,
-      this.saveData.leaderboard,
-      summary.leaderboardIndex
-    );
 
     this.victoryModal.classList.remove('hidden');
   }

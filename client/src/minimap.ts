@@ -182,12 +182,17 @@ export class EppingMinimap {
       ctx.fill();
     }
 
-    // 7.5 Remaining Collectibles (faint stars & purple gems) + Uncollected Photo Spots (cyan pins)
+    // 7.5 Remaining Collectibles (stars, purple gems, Sonic rings) + Uncollected Photo Spots (cyan pins)
     for (const st of snap.stars) {
       const sp = this.toMap(st.x, st.z);
-      ctx.fillStyle = st.kind === 'gem' ? 'rgba(192, 132, 252, 0.78)' : 'rgba(253, 224, 71, 0.45)';
+      ctx.fillStyle =
+        st.kind === 'gem'
+          ? 'rgba(192, 132, 252, 0.82)'
+          : st.kind === 'ring'
+            ? 'rgba(250, 204, 21, 0.72)'
+            : 'rgba(253, 224, 71, 0.45)';
       ctx.beginPath();
-      ctx.arc(sp.mx, sp.my, st.kind === 'gem' ? 2.1 : 1.35, 0, Math.PI * 2);
+      ctx.arc(sp.mx, sp.my, st.kind === 'gem' ? 2.1 : 1.45, 0, Math.PI * 2);
       ctx.fill();
     }
 

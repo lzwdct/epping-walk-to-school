@@ -359,12 +359,15 @@ class EppingWalkGame {
         return;
       }
 
-      // Keyboard quick-select inside Choice Modal (1/2/3 or A/B/C via e.code)
+      // Keyboard quick-select inside Choice Modal (ONLY Digit1/Digit2/Digit3 — NEVER KeyA/KeyB/KeyC so WASD/Shield never auto-submit!)
       if (this.phase === 'choice' && this.activeScenario) {
+        if (e.repeat || performance.now() - this.choiceOpenedAtMs < 450) {
+          return;
+        }
         let idx = -1;
-        if (e.code === 'Digit1' || e.code === 'KeyA') idx = 0;
-        else if (e.code === 'Digit2' || e.code === 'KeyB') idx = 1;
-        else if (e.code === 'Digit3' || e.code === 'KeyC') idx = 2;
+        if (e.code === 'Digit1') idx = 0;
+        else if (e.code === 'Digit2') idx = 1;
+        else if (e.code === 'Digit3') idx = 2;
         if (idx >= 0 && idx < this.currentChoiceOptions.length) {
           e.preventDefault();
           this.handleChoiceSelection(this.activeScenario, this.currentChoiceOptions[idx]);
@@ -1617,6 +1620,8 @@ class EppingWalkGame {
   }
 
   private showChoiceModal(scenario: ScenarioDef): void {
+    (document.activeElement as HTMLElement | null)?.blur();
+
     this.choiceBadgeEl.textContent = `${scenario.badgeIcon}  ${scenario.legName}`;
     this.choiceTitleEl.textContent = scenario.title;
     this.choiceQuestionEl.textContent = scenario.promptQuestion;
@@ -1631,14 +1636,17 @@ class EppingWalkGame {
     this.currentChoiceOptions = options;
     this.choiceOpenedAtMs = performance.now();
 
-    const keys = ['A', 'B', 'C'];
+    const keys = ['1', '2', '3'];
     this.choiceListEl.innerHTML = '';
     options.forEach((opt, idx) => {
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'choice-btn';
       btn.innerHTML = `<span class="choice-key">${keys[idx] ?? idx + 1}</span><span class="choice-text">${opt.label}</span>`;
-      btn.addEventListener('click', () => this.handleChoiceSelection(scenario, opt));
+      btn.addEventListener('click', (e) => {
+        (e.currentTarget as HTMLButtonElement).blur();
+        this.handleChoiceSelection(scenario, opt);
+      });
       this.choiceListEl.appendChild(btn);
     });
 
@@ -1646,9 +1654,20 @@ class EppingWalkGame {
   }
 
   private handleChoiceSelection(scenario: ScenarioDef, choice: ScenarioChoice): void {
+    // Strict phase, scenario, and 300ms click-through grace guards
+    if (this.phase !== 'choice' || this.activeScenario?.id !== scenario.id) {
+      return;
+    }
+    if (performance.now() - this.choiceOpenedAtMs < 300) {
+      return;
+    }
+
+    // Immediately consume choice options & transition phase before any side effects
+    this.currentChoiceOptions = [];
     this.choiceModal.classList.add('hidden');
 
     if (!choice.isSafe) {
+      this.phase = 'lesson';
       this.hearts = Math.max(0, this.hearts - 1);
       this.comboCount = 0;
       this.comboTimer = 0;
@@ -1669,6 +1688,11 @@ class EppingWalkGame {
       });
       return;
     }
+
+    this.phase = 'walking';
+    this.activeScenario = null;
+    this.invulnTimer = Math.max(this.invulnTimer, 1.8);
+    this.world.extras.resetMagpieSwoop();
 
     const answerSec = (performance.now() - this.choiceOpenedAtMs) / 1000;
     const isFast = answerSec <= 6.0;
@@ -1704,9 +1728,7 @@ class EppingWalkGame {
       );
     }
 
-    this.activeScenario = null;
     this.updateHudCounters();
-    this.phase = 'walking';
   }
 
   private getSafeKerbForCrossing(crossingId: string | null): { pos: Vec2; heading: number } {

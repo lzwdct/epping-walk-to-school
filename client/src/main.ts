@@ -102,11 +102,12 @@ class EppingWalkGame {
   private doubleJumpUsed = false;
   private doubleJumpFlipTimer = 0;
 
-  // Mario & Sonic Power-Ups, Spring/Boost Carry & Stumble
+  // Mario & Sonic Power-Ups, Scooter, Spring/Boost Carry & Stumble
   private turboTimer = 0;
   private magnetTimer = 0;
   private starShieldTimer = 0;
   private superFeverTimer = 0;
+  private scooterTimer = 0;
   private boostPadTimer = 0;
   private boostPadDir: Vec2 = { x: 0, z: -1 };
   private bakeryBoostTimer = 0;
@@ -115,6 +116,17 @@ class EppingWalkGame {
   private springCarryDir: Vec2 = { x: 0, z: -1 };
   private stumbleTimer = 0;
   private stumbleVel: Vec2 = { x: 0, z: 0 };
+
+  // v2.3 Playable Toy-Box State & Badges
+  private redCoinActive = false;
+  private redCoinCount = 0;
+  private redCoinTimeLeft = 0;
+  private nearFetchDog = false;
+  private scooterProBadge = false;
+  private redCoinMasterBadge = false;
+  private balloonMasterBadge = false;
+  private fetchBuddyBadge = false;
+  private ecoHeroBadge = false;
 
   // Movement & Action Timers
   private stamina = 100;
@@ -336,6 +348,17 @@ class EppingWalkGame {
       this.triggerGday();
     });
 
+    // Clickable proximity prompt (Photo Snap OR Park Dog Play Fetch!)
+    this.photoPromptEl.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      gameAudio.unlock();
+      if (this.nearbyPhotoSpot) {
+        this.triggerPhotoSnap();
+      } else if (this.nearFetchDog) {
+        this.tryPlayDogFetch();
+      }
+    });
+
     // Strict e.code keyboard handler (100% Korean IME safe!)
     const heldCodes = new Set([
       'KeyW',
@@ -463,11 +486,22 @@ class EppingWalkGame {
     this.magnetTimer = 0;
     this.starShieldTimer = 0;
     this.superFeverTimer = 0;
+    this.scooterTimer = 0;
     this.boostPadTimer = 0;
     this.bakeryBoostTimer = 0;
     this.hoopBoostTimer = 0;
     this.springCarryTimer = 0;
     this.stumbleTimer = 0;
+
+    this.redCoinActive = false;
+    this.redCoinCount = 0;
+    this.redCoinTimeLeft = 0;
+    this.nearFetchDog = false;
+    this.scooterProBadge = false;
+    this.redCoinMasterBadge = false;
+    this.balloonMasterBadge = false;
+    this.fetchBuddyBadge = false;
+    this.ecoHeroBadge = false;
 
     this.stamina = 100;
     this.staminaExhaustCooldown = 0;
@@ -521,6 +555,7 @@ class EppingWalkGame {
     }));
 
     this.world.extras.resetForFreshRun();
+    this.world.toybox.resetForFreshRun();
     this.world.setPlayerTransform(
       this.playerPos,
       this.playerHeading,
@@ -529,6 +564,7 @@ class EppingWalkGame {
         isSprinting: false,
         turboOrBoostActive: false,
         superFeverActive: false,
+        scooterActive: false,
         jumpHeight: 0,
         doubleJumpFlipRad: 0,
         squashY: 1,
@@ -588,20 +624,60 @@ class EppingWalkGame {
       return;
     }
 
-    // 2. Airborne -> Mario Double-Jump 360° Somersault Flip!
+    // 2. Airborne -> Mario Double-Jump 360° Somersault Flip (OR Scooter Ollie Flip when riding!)
     if (this.jumpPhase === 'airborne' && !this.doubleJumpUsed) {
       this.doubleJumpUsed = true;
       const feverBoost = this.superFeverTimer > 0 ? 1.18 : 1.0;
       this.jumpVelY = Math.max(this.jumpVelY * 0.35 + 6.4, 7.6 * feverBoost);
       this.doubleJumpFlipTimer = 0.42;
       this.squashY = 1.26;
-      gameAudio.playDoubleJump();
       this.world.spawnDoubleJumpPuff(this.playerPos, this.jumpHeight);
+      if (this.scooterTimer > 0) {
+        this.actionScore += 150;
+        this.scooterProBadge = true;
+        gameAudio.playScooterOllie();
+        this.world.triggerCameraShake(0.22, 0.16);
+        this.world.toybox.spawnBurst(
+          new THREE.Vector3(this.playerPos.x, this.jumpHeight + 0.3, this.playerPos.z),
+          '#facc15',
+          16,
+          4.4
+        );
+        this.spawnFloatingPopup('🛹 SICK OLLIE! +150', undefined, 'purple');
+      } else {
+        gameAudio.playDoubleJump();
+      }
     }
+  }
+
+  private handleCrossingButtonReward(res: { label: string; worldPos: THREE.Vector3 }): void {
+    this.actionScore += 150;
+    gameAudio.playAussieCrossingBeep();
+    this.spawnFloatingPopup('🟢 Green Man Ready! +150', res.worldPos, 'cyan');
+    this.showToast(
+      `🟢 Bip-bip-bip! ${res.label} button pressed — wait for cars to stop!`,
+      3.4
+    );
+  }
+
+  private tryPlayDogFetch(): boolean {
+    if (!this.world.toybox.triggerDogFetch(this.playerPos)) return false;
+    this.nearFetchDog = false;
+    this.actionScore += 250;
+    this.fetchBuddyBadge = true;
+    gameAudio.playDogBarkHappy();
+    this.spawnFloatingPopup('🎾 Good Boy Fetch! +250', undefined, 'gold');
+    this.showToast('🎾 Good boy! Watch the friendly Epping Oval pup fetch your ball! +250', 3.4);
+    return true;
   }
 
   private triggerShield(): void {
     if (this.phase !== 'walking') return;
+    const btnHit = this.world.toybox.tryPressCrossingButton(this.playerPos);
+    if (btnHit) {
+      this.handleCrossingButtonReward(btnHit);
+      return;
+    }
     if (this.shieldTimer > 0 || this.shieldCooldown > 0) return;
     this.shieldTimer = 1.2;
     this.shieldCooldown = 0;
@@ -632,6 +708,10 @@ class EppingWalkGame {
 
   private triggerLookCheck(): void {
     if (this.phase !== 'walking') return;
+    const btnHit = this.world.toybox.tryPressCrossingButton(this.playerPos);
+    if (btnHit) {
+      this.handleCrossingButtonReward(btnHit);
+    }
     const crossing = this.findLookableCrossing();
     this.lookAnimTimer = 0.9;
     gameAudio.playLookCheck();
@@ -641,13 +721,21 @@ class EppingWalkGame {
       this.actionScore += 150;
       this.spawnFloatingPopup('👀 Stop, Look, Listen! +150', undefined, 'cyan');
       this.showToast(`👀 Stop, Look, Listen! +150 at ${crossing.name}`, 3.0);
-    } else {
+    } else if (!btnHit) {
       this.spawnFloatingPopup('👀 Looking Right & Left!', undefined, 'cyan');
     }
   }
 
   private triggerPhotoSnap(): void {
     if (this.phase !== 'walking') return;
+    const btnHit = this.world.toybox.tryPressCrossingButton(this.playerPos);
+    if (btnHit) {
+      this.handleCrossingButtonReward(btnHit);
+      return;
+    }
+    if (!this.nearbyPhotoSpot && this.tryPlayDogFetch()) {
+      return;
+    }
     if (!this.nearbyPhotoSpot) {
       this.showToast('📷 Walk closer to a glowing cyan Photo Spot to snap a Sydney landmark!', 2.4);
       return;
@@ -669,6 +757,9 @@ class EppingWalkGame {
     gameAudio.playGdayBell();
     this.world.triggerGdayRing(this.playerPos);
     this.spawnFloatingPopup("G'day! 👋", undefined, 'gold');
+
+    // Interactive Friendly Park Dog Play Fetch!
+    this.tryPlayDogFetch();
 
     const npcs: { id: 'dad' | 'lollipop' | 'teacher'; label: string; pos: Vec2 }[] = [
       { id: 'dad', label: 'Dad', pos: WORLD_NPC_POSITIONS.dad },
@@ -761,14 +852,21 @@ class EppingWalkGame {
       this.hudComboEl.classList.add('hidden');
     }
 
-    // Active Power-Up / Super Fever HUD pill
+    // Active Power-Up / Red Coins / Scooter / Super Fever HUD pill
     if (this.superFeverTimer > 0) {
       this.hudPowerupEl.classList.remove('hidden');
       this.hudPowerupEl.classList.add('powerup-fever');
-      this.hudPowerupEl.textContent = `🌟 SUPER FEVER!! ${this.superFeverTimer.toFixed(1)}s`;
+      const extra = this.redCoinActive
+        ? `  •  🔴 ${this.redCoinCount}/5 (${this.redCoinTimeLeft.toFixed(1)}s)`
+        : '';
+      this.hudPowerupEl.textContent = `🌟 SUPER FEVER!! ${this.superFeverTimer.toFixed(1)}s${extra}`;
     } else {
       this.hudPowerupEl.classList.remove('powerup-fever');
       const pills: string[] = [];
+      if (this.redCoinActive) {
+        pills.push(`🔴 Red Coins: ${this.redCoinCount}/5 · ${this.redCoinTimeLeft.toFixed(1)}s`);
+      }
+      if (this.scooterTimer > 0) pills.push(`🛹 Scooter ${this.scooterTimer.toFixed(1)}s`);
       if (this.turboTimer > 0) pills.push(`⚡ Turbo ${this.turboTimer.toFixed(1)}s`);
       if (this.magnetTimer > 0) pills.push(`🧲 Magnet ${this.magnetTimer.toFixed(1)}s`);
       if (this.starShieldTimer > 0) pills.push(`⭐ Star Shield ${this.starShieldTimer.toFixed(1)}s`);
@@ -883,6 +981,7 @@ class EppingWalkGame {
         isSprinting,
         turboOrBoostActive,
         superFeverActive: this.superFeverTimer > 0,
+        scooterActive: this.scooterTimer > 0,
         jumpHeight: this.jumpHeight,
         doubleJumpFlipRad,
         squashY: this.squashY,
@@ -907,7 +1006,11 @@ class EppingWalkGame {
         starShieldActive: this.starShieldTimer > 0,
         magnetActive: this.magnetTimer > 0,
         superFeverActive: this.superFeverTimer > 0,
-        boostFovActive: this.boostPadTimer > 0 || this.turboTimer > 0 || this.hoopBoostTimer > 0,
+        boostFovActive:
+          this.boostPadTimer > 0 ||
+          this.turboTimer > 0 ||
+          this.hoopBoostTimer > 0 ||
+          this.scooterTimer > 0,
         invulnActive: this.invulnTimer > 0,
         walkingPhase: this.phase === 'walking'
       }
@@ -917,6 +1020,7 @@ class EppingWalkGame {
 
     if (this.phase === 'walking') {
       this.handleExtrasEvents(worldStep.extrasEvents);
+      this.handleToyboxEvents(worldStep.toyboxEvents, worldStep.activeCrossingId);
       this.updateHudCounters();
     }
 
@@ -975,6 +1079,7 @@ class EppingWalkGame {
     if (this.magnetTimer > 0) this.magnetTimer = Math.max(0, this.magnetTimer - dt);
     if (this.starShieldTimer > 0) this.starShieldTimer = Math.max(0, this.starShieldTimer - dt);
     if (this.superFeverTimer > 0) this.superFeverTimer = Math.max(0, this.superFeverTimer - dt);
+    if (this.scooterTimer > 0) this.scooterTimer = Math.max(0, this.scooterTimer - dt);
     if (this.boostPadTimer > 0) this.boostPadTimer = Math.max(0, this.boostPadTimer - dt);
     if (this.bakeryBoostTimer > 0) this.bakeryBoostTimer = Math.max(0, this.bakeryBoostTimer - dt);
     if (this.hoopBoostTimer > 0) this.hoopBoostTimer = Math.max(0, this.hoopBoostTimer - dt);
@@ -1314,8 +1419,117 @@ class EppingWalkGame {
     if (ev.nearbyPhotoSpot) {
       this.photoPromptEl.textContent = `📷 Press [F] or tap Snap — ${ev.nearbyPhotoSpot.label}!`;
       this.photoPromptEl.classList.remove('hidden');
-    } else {
+    } else if (!this.nearFetchDog) {
       this.photoPromptEl.classList.add('hidden');
+    }
+  }
+
+  private handleToyboxEvents(
+    ev: ReturnType<EppingWorld['update']>['toyboxEvents'],
+    activeCrossingId: string | null
+  ): void {
+    // 1. Rideable 3D Kick-Scooter Mount + Stealth Road-Safety Dismount at Crossings!
+    if (ev.scooterMounted) {
+      this.scooterTimer = 12.0;
+      this.stamina = 100;
+      gameAudio.playPowerUp();
+      this.world.triggerCameraShake(0.22, 0.16);
+      this.spawnFloatingPopup('🛹 KICK-SCOOTER! 12s', undefined, 'gold');
+      this.showToast('🛹 Kick-Scooter mounted! Press [Space] ×2 in mid-air for a SICK OLLIE!', 3.4);
+    }
+
+    if (this.scooterTimer > 0 && activeCrossingId) {
+      this.scooterTimer = 0;
+      this.actionScore += 150;
+      this.scooterProBadge = true;
+      gameAudio.playSafeSuccess();
+      this.spawnFloatingPopup('🛹 Safe Dismount! +150', undefined, 'cyan');
+      this.showToast('🛹 Safe Dismount! Smart — always hop off your scooter to walk across roads!', 3.6);
+    }
+
+    // 2. Iconic Sydney Yellow PB/5 Crossing Push-Button!
+    if (ev.crossingButtonPressed) {
+      this.handleCrossingButtonReward(ev.crossingButtonPressed);
+    }
+
+    // 3. Mario-Style Red Coin 15-Second Timed Challenge!
+    this.redCoinActive = ev.redCoinActive;
+    this.redCoinCount = ev.redCoinCount;
+    this.redCoinTimeLeft = ev.redCoinTimeLeft;
+
+    if (ev.redCoinStarted) {
+      gameAudio.playPowerUp();
+      this.world.triggerCameraShake(0.22, 0.16);
+      this.spawnFloatingPopup('🔴 RED COIN CHALLENGE!', undefined, 'danger');
+      this.showToast('🔴 15s Red Coin Challenge! Grab all 5 Red Coins along Jacaranda Walk!', 3.4);
+    }
+    if (ev.redCoinCollected) {
+      this.actionScore += 100;
+      gameAudio.playRedCoinTick(ev.redCoinCollected.count);
+      this.spawnFloatingPopup(
+        `🔴 Red Coin ${ev.redCoinCollected.count}/${ev.redCoinCollected.total}! +100`,
+        ev.redCoinCollected.worldPos,
+        'danger'
+      );
+    }
+    if (ev.redCoinJackpot) {
+      this.actionScore += 500;
+      this.starShieldTimer = Math.max(this.starShieldTimer, 14.0);
+      this.redCoinMasterBadge = true;
+      gameAudio.playRankFanfare();
+      this.world.triggerCameraShake(0.3, 0.24);
+      this.spawnFloatingPopup('🔴 RED COIN JACKPOT!! +500', undefined, 'purple');
+      this.showToast('🔴 RED COIN JACKPOT!! +500 pts + Orbiting Star Shield!', 3.8);
+    }
+    if (ev.redCoinExpired) {
+      this.showToast('🔴 Red Coin timer finished — great try! Keep walking safely!', 2.6);
+    }
+
+    // 4. 6 Poppable Floating Party Balloons at Epping Oval!
+    if (ev.balloonPopped) {
+      this.actionScore += 80;
+      gameAudio.playBalloonPop();
+      this.spawnFloatingPopup(
+        `🎈 POP! +80 (${ev.balloonPopped.count}/${ev.balloonPopped.total})`,
+        ev.balloonPopped.worldPos,
+        'gold'
+      );
+    }
+    if (ev.balloonMaster) {
+      this.actionScore += 300;
+      this.balloonMasterBadge = true;
+      gameAudio.playSafeSuccess();
+      this.world.triggerCameraShake(0.24, 0.2);
+      this.spawnFloatingPopup('🎈 BALLOON MASTER! +300', undefined, 'purple');
+      this.showToast('🎈 BALLOON MASTER! All 6 Epping Oval balloons popped! +300 pts!', 3.6);
+    }
+
+    // 5. Interactive Friendly Park Dog "Play Fetch!"
+    this.nearFetchDog = ev.nearFetchDog;
+    if (ev.nearFetchDog && !this.nearbyPhotoSpot) {
+      this.photoPromptEl.textContent = '🎾 Press [H] or [F] (or tap!) to Play Fetch!';
+      this.photoPromptEl.classList.remove('hidden');
+    } else if (!this.nearbyPhotoSpot && !ev.nearFetchDog) {
+      this.photoPromptEl.classList.add('hidden');
+    }
+
+    // 6. Epping Street "Eco Slam-Dunk!" (4 Recycling Tosses!)
+    if (ev.ecoDunked) {
+      this.actionScore += 150;
+      gameAudio.playEcoDunk();
+      this.world.triggerCameraShake(0.18, 0.14);
+      this.spawnFloatingPopup(
+        `♻️ Eco Slam Dunk! +150 (${ev.ecoDunked.count}/${ev.ecoDunked.total})`,
+        ev.ecoDunked.worldPos,
+        'cyan'
+      );
+    }
+    if (ev.ecoHero) {
+      this.actionScore += 300;
+      this.ecoHeroBadge = true;
+      gameAudio.playSafeSuccess();
+      this.spawnFloatingPopup('🌏 EPPING ECO HERO! +300', undefined, 'gold');
+      this.showToast('🌏 EPPING ECO HERO! All 4 bottles slammed into recycling bins! +300!', 3.6);
     }
   }
 
@@ -1431,7 +1645,7 @@ class EppingWalkGame {
     const canSprint =
       wantsSprint && isInputMoving && this.stamina > 0.5 && this.staminaExhaustCooldown <= 0;
 
-    if (canSprint && this.superFeverTimer <= 0 && this.turboTimer <= 0) {
+    if (canSprint && this.superFeverTimer <= 0 && this.turboTimer <= 0 && this.scooterTimer <= 0) {
       this.stamina = Math.max(0, this.stamina - 32 * dt);
       if (this.stamina <= 0.1) {
         this.staminaExhaustCooldown = 0.45;
@@ -1444,6 +1658,7 @@ class EppingWalkGame {
     if (this.superFeverTimer > 0) baseSpeed = Math.max(baseSpeed, 12.5);
     else if (this.turboTimer > 0) baseSpeed = Math.max(baseSpeed, 12.2);
     else if (this.hoopBoostTimer > 0) baseSpeed = Math.max(baseSpeed, 11.8);
+    else if (this.scooterTimer > 0) baseSpeed = Math.max(baseSpeed, 11.6);
     else if (this.bakeryBoostTimer > 0) baseSpeed = Math.max(baseSpeed, 11.4);
 
     if (this.springCarryTimer > 0 && Math.hypot(moveX, moveZ) > 0.05 && !wantsSprint) {
@@ -1912,6 +2127,11 @@ class EppingWalkGame {
       }))
     ];
     if (this.metroRaceWon) badges.push({ icon: '🚆', name: 'Metro Racer' });
+    if (this.scooterProBadge) badges.push({ icon: '🛹', name: 'Scooter Pro' });
+    if (this.redCoinMasterBadge) badges.push({ icon: '🔴', name: 'Red Coin Master' });
+    if (this.balloonMasterBadge) badges.push({ icon: '🎈', name: 'Balloon Popper' });
+    if (this.fetchBuddyBadge) badges.push({ icon: '🎾', name: 'Fetch Buddy' });
+    if (this.ecoHeroBadge) badges.push({ icon: '♻️', name: 'Eco Hero' });
     if (superGateJump) badges.push({ icon: '🎌', name: 'Super Gate Jump' });
 
     this.victoryBadgesEl.innerHTML = '';

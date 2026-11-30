@@ -5,6 +5,11 @@ import {
   type ExtrasStepEvents
 } from './gameplayExtras';
 import {
+  buildKickScooterMesh,
+  ToyboxExtrasManager,
+  type ToyboxStepEvents
+} from './toyboxExtras';
+import {
   CROSSINGS,
   HOME_FACING,
   HOME_SPAWN,
@@ -43,6 +48,7 @@ export interface PlayerMotionVisuals {
   isSprinting: boolean;
   turboOrBoostActive: boolean;
   superFeverActive: boolean;
+  scooterActive: boolean;
   jumpHeight: number;
   doubleJumpFlipRad: number;
   squashY: number;
@@ -108,6 +114,7 @@ export class EppingWorld {
   public readonly camera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
   public readonly extras: GameplayExtrasManager;
+  public readonly toybox: ToyboxExtrasManager;
 
   private readonly sun: THREE.DirectionalLight;
   private readonly hemiLight: THREE.HemisphereLight;
@@ -120,6 +127,10 @@ export class EppingWorld {
   private readonly magnetRing: THREE.Mesh;
   private readonly feverAuraRing: THREE.Mesh;
   private readonly feverAuraMat: THREE.MeshBasicMaterial;
+  private readonly mountedScooter: THREE.Group;
+  private readonly scooterFrontWheel: THREE.Mesh;
+  private readonly scooterRearWheel: THREE.Mesh;
+  private prevPlayerHeading = HOME_FACING;
   private readonly leftLeg: THREE.Mesh;
   private readonly rightLeg: THREE.Mesh;
   private readonly leftArm: THREE.Mesh;
@@ -278,6 +289,9 @@ export class EppingWorld {
     this.magnetRing = playerParts.magnetRing;
     this.feverAuraRing = playerParts.feverAuraRing;
     this.feverAuraMat = playerParts.feverAuraMat;
+    this.mountedScooter = playerParts.mountedScooter;
+    this.scooterFrontWheel = playerParts.scooterFrontWheel;
+    this.scooterRearWheel = playerParts.scooterRearWheel;
     this.playerRig.userData.glbSwap = {
       key: 'char-kid',
       opts: { targetHeight: 1.85 },
@@ -289,8 +303,9 @@ export class EppingWorld {
     this.rightArm = playerParts.rightArm;
     this.backpack = playerParts.backpack;
 
-    // 7.5 Live Mario & Sonic Street Gameplay Extras (Stars, Gems, ? Blocks, Springs, Rings, Boost Pads, Obstacles, Puddles, Photos, Magpie)
+    // 7.5 Live Mario & Sonic Street Gameplay Extras + v2.3 Playable Toy-Box Extras
     this.extras = new GameplayExtrasManager(this.scene);
+    this.toybox = new ToyboxExtrasManager(this.scene);
 
     // 7.6 Expanding Golden G'day Sound-Wave Ring & Double-Jump Cloud Air-Puff Ring
     const gdayGeo = new THREE.RingGeometry(0.45, 0.72, 32);
@@ -328,6 +343,7 @@ export class EppingWorld {
         isSprinting: false,
         turboOrBoostActive: false,
         superFeverActive: false,
+        scooterActive: false,
         jumpHeight: 0,
         doubleJumpFlipRad: 0,
         squashY: 1,
@@ -660,6 +676,7 @@ export class EppingWorld {
       isSprinting,
       turboOrBoostActive,
       superFeverActive,
+      scooterActive,
       jumpHeight,
       doubleJumpFlipRad,
       squashY,
@@ -736,6 +753,20 @@ export class EppingWorld {
       this.feverAuraRing.rotation.z = -this.elapsedSec * 4.5;
     }
 
+    // Mounted 3D Kick-Scooter under feet with spinning wheels & subtle carving tilt!
+    this.mountedScooter.visible = scooterActive;
+    let turnDiff = heading - this.prevPlayerHeading;
+    while (turnDiff > Math.PI) turnDiff -= Math.PI * 2;
+    while (turnDiff < -Math.PI) turnDiff += Math.PI * 2;
+    this.prevPlayerHeading = heading;
+    const desiredRoll = scooterActive && isMoving ? THREE.MathUtils.clamp(-turnDiff * 2.2, -0.24, 0.24) : 0;
+    this.playerRig.rotation.z += (desiredRoll - this.playerRig.rotation.z) * Math.min(1, dt * 10);
+    if (scooterActive && isMoving) {
+      const wheelSpin = dt * 22;
+      this.scooterFrontWheel.rotation.x += wheelSpin;
+      this.scooterRearWheel.rotation.x += wheelSpin;
+    }
+
     // Invulnerability blink feedback after hit / kerb continue
     this.playerRig.visible = !invulnActive || Math.floor(this.elapsedSec * 14) % 2 === 0;
 
@@ -747,28 +778,50 @@ export class EppingWorld {
     if (isMoving) {
       const cycleRate = superFeverActive || turboOrBoostActive ? 20.5 : isSprinting ? 16.5 : 11.5;
       this.walkCycle += dt * cycleRate;
-      const amp =
-        jumpHeight > 0.08 ? 0.32 : superFeverActive || turboOrBoostActive || isSprinting ? 0.82 : 0.62;
+      const amp = scooterActive
+        ? 0.08
+        : jumpHeight > 0.08
+          ? 0.32
+          : superFeverActive || turboOrBoostActive || isSprinting
+            ? 0.82
+            : 0.62;
       const swing = Math.sin(this.walkCycle) * amp;
       this.leftLeg.rotation.x = swing;
       this.rightLeg.rotation.x = -swing;
-      this.leftArm.rotation.x = -swing * 0.78;
-      this.rightArm.rotation.x = swing * 0.78;
+      this.leftArm.rotation.x = scooterActive ? -0.65 : -swing * 0.78;
+      this.rightArm.rotation.x = scooterActive ? -0.65 : swing * 0.78;
       if (this.glbKidBones.leftLeg) this.glbKidBones.leftLeg.rotation.x = swing * 0.85;
       if (this.glbKidBones.rightLeg) this.glbKidBones.rightLeg.rotation.x = -swing * 0.85;
-      if (this.glbKidBones.leftArm) this.glbKidBones.leftArm.rotation.x = -swing * 0.65;
-      if (this.glbKidBones.rightArm) this.glbKidBones.rightArm.rotation.x = swing * 0.65;
+      if (this.glbKidBones.leftArm) {
+        this.glbKidBones.leftArm.rotation.x = scooterActive ? -0.55 : -swing * 0.65;
+      }
+      if (this.glbKidBones.rightArm) {
+        this.glbKidBones.rightArm.rotation.x = scooterActive ? -0.55 : swing * 0.65;
+      }
       this.backpack.position.y = 1.24 + bpOffset * 0.75;
       this.playerRig.position.y =
-        jumpHeight + (jumpHeight < 0.05 ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0);
+        jumpHeight +
+        (scooterActive ? 0.14 : jumpHeight < 0.05 ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0);
 
-      if (jumpHeight < 0.08 || turboOrBoostActive || superFeverActive) {
+      if (jumpHeight < 0.08 || turboOrBoostActive || superFeverActive || scooterActive) {
         this.dustCooldown -= dt;
         if (this.dustCooldown <= 0) {
-          this.dustCooldown = superFeverActive ? 0.05 : turboOrBoostActive ? 0.065 : isSprinting ? 0.11 : 0.22;
+          this.dustCooldown = superFeverActive
+            ? 0.05
+            : turboOrBoostActive || scooterActive
+              ? 0.075
+              : isSprinting
+                ? 0.11
+                : 0.22;
           this.spawnDustPuff(
             pos,
-            superFeverActive ? 'rainbow' : turboOrBoostActive ? 'turbo' : isSprinting ? 'gold' : 'normal',
+            superFeverActive
+              ? 'rainbow'
+              : turboOrBoostActive || scooterActive
+                ? 'turbo'
+                : isSprinting
+                  ? 'gold'
+                  : 'normal',
             jumpHeight
           );
         }
@@ -807,6 +860,7 @@ export class EppingWorld {
     hitByVehicle: boolean;
     activeCrossingId: string | null;
     extrasEvents: ExtrasStepEvents;
+    toyboxEvents: ToyboxStepEvents;
   } {
     this.elapsedSec += dt;
     if (this.shakeTimer > 0) {
@@ -867,6 +921,16 @@ export class EppingWorld {
       walkingPhase: extrasCtx?.walkingPhase ?? false,
       cameraPosition: this.camera.position,
       magpieGroup: this.magpieGroup
+    });
+
+    // Update v2.3 Playable Toy-Box Extras (Scooters, PB/5 Buttons, Red Coins, Balloons, Fetch Dog, Eco Dunk!)
+    const toyboxEvents = this.toybox.update({
+      dt,
+      elapsedSec: this.elapsedSec,
+      playerPos,
+      jumpHeight: extrasCtx?.jumpHeight ?? 0,
+      magnetActive: Boolean(extrasCtx?.magnetActive || extrasCtx?.superFeverActive),
+      walkingPhase: extrasCtx?.walkingPhase ?? false
     });
 
     if (!this.extras.isMagpieOverridingPosition()) {
@@ -985,7 +1049,7 @@ export class EppingWorld {
     }
 
     this.renderer.render(this.scene, this.camera);
-    return { vehicles: telemetry, hitByVehicle, activeCrossingId, extrasEvents };
+    return { vehicles: telemetry, hitByVehicle, activeCrossingId, extrasEvents, toyboxEvents };
   }
 
   private findPlayerCrossingApproach(pos: Vec2): string | null {
@@ -2447,6 +2511,9 @@ export class EppingWorld {
     magnetRing: THREE.Mesh;
     feverAuraRing: THREE.Mesh;
     feverAuraMat: THREE.MeshBasicMaterial;
+    mountedScooter: THREE.Group;
+    scooterFrontWheel: THREE.Mesh;
+    scooterRearWheel: THREE.Mesh;
     leftLeg: THREE.Mesh;
     rightLeg: THREE.Mesh;
     leftArm: THREE.Mesh;
@@ -2605,6 +2672,13 @@ export class EppingWorld {
     feverAuraRing.userData.keepWithGlb = true;
     rig.add(feverAuraRing);
 
+    // Mounted 3D Red-and-Gold Kick-Scooter under feet (hidden until mounted!)
+    const builtScooter = buildKickScooterMesh();
+    const mountedScooter = builtScooter.group;
+    mountedScooter.position.set(0, -0.14, 0.04);
+    mountedScooter.visible = false;
+    rig.add(mountedScooter);
+
     this.scene.add(group);
     return {
       group,
@@ -2616,6 +2690,9 @@ export class EppingWorld {
       magnetRing,
       feverAuraRing,
       feverAuraMat,
+      mountedScooter,
+      scooterFrontWheel: builtScooter.frontWheel,
+      scooterRearWheel: builtScooter.rearWheel,
       leftLeg,
       rightLeg,
       leftArm,

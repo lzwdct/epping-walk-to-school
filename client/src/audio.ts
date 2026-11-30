@@ -334,6 +334,45 @@ class GameAudio {
     this.playTone(880, 0.22, 'sine', 0.13, 0.21);
   }
 
+  public playScooterOllie(): void {
+    this.playTone(330, 0.12, 'sawtooth', 0.08, 0, 780);
+    this.playTone(587.33, 0.14, 'triangle', 0.12, 0.05, 1174.66);
+    this.playTone(1318.5, 0.18, 'sine', 0.1, 0.11);
+  }
+
+  public playAussieCrossingBeep(): void {
+    // Authentic Sydney PB/5 pedestrian crossing sound: low metallic "tok!" + cheerful rapid "bip-bip-bip-bip-bip!"
+    this.playTone(190, 0.06, 'triangle', 0.15, 0, 110);
+    const bips = [0.09, 0.19, 0.29, 0.39, 0.49];
+    bips.forEach((delay) => {
+      this.playTone(2350, 0.055, 'sine', 0.095, delay, 1950);
+    });
+  }
+
+  public playRedCoinTick(count: number): void {
+    const scale = [523.25, 587.33, 659.25, 783.99, 1046.5];
+    const f = scale[Math.min(scale.length - 1, Math.max(0, count - 1))];
+    this.playTone(f, 0.16, 'triangle', 0.14, 0);
+    this.playTone(f * 1.5, 0.2, 'sine', 0.1, 0.06);
+  }
+
+  public playBalloonPop(): void {
+    this.playNoiseBurst(0.055, 0.18, 'bandpass', 1650, 0);
+    this.playTone(620, 0.06, 'sine', 0.11, 0, 180);
+  }
+
+  public playDogBarkHappy(): void {
+    this.playTone(460, 0.09, 'sawtooth', 0.08, 0, 620);
+    this.playTone(520, 0.11, 'triangle', 0.11, 0.13, 760);
+    this.playTone(680, 0.14, 'sine', 0.09, 0.25, 880);
+  }
+
+  public playEcoDunk(): void {
+    this.playTone(493.88, 0.11, 'triangle', 0.12, 0);
+    this.playTone(659.25, 0.12, 'triangle', 0.12, 0.08);
+    this.playTone(987.77, 0.22, 'sine', 0.13, 0.16);
+  }
+
   public playQuestTrigger(): void {
     this.playTone(523.25, 0.16, 'sine', 0.12, 0);
     this.playTone(659.25, 0.22, 'sine', 0.12, 0.1);

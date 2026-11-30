@@ -461,6 +461,8 @@ body,
   font-weight: 800;
   font-size: 0.9rem;
   box-shadow: 0 8px 24px rgba(2, 132, 199, 0.45);
+  pointer-events: auto;
+  cursor: pointer;
 }
 
 @keyframes pulseBanner {

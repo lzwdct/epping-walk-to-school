@@ -1,4 +1,12 @@
 import * as THREE from 'three';
+import { easeInOutCubic, SpringChain240Hz, squashStretch3D } from './animationMath';
+import {
+  buildBuddyPetMesh,
+  buildCosmeticHatMesh,
+  GameplayExtrasManager,
+  type BuddyPetRig,
+  type ExtrasStepEvents
+} from './gameplayExtras';
 import {
   CROSSINGS,
   HOME_FACING,
@@ -14,6 +22,7 @@ import {
   type GlbCloneOptions,
   type GlbModelKey
 } from './modelRegistry';
+import type { HatStyleId, PetTypeId } from './progression';
 import { buildRichEppingScenery, type EppingSceneryController } from './scenery';
 import { buildPerfectStreetsAndDriveways } from './streetGeometry';
 import {
@@ -28,10 +37,27 @@ import {
 } from './textures';
 import type {
   ActiveQuestState,
+  GameModeId,
   TrafficLaneDef,
   Vec2,
   VehicleTelemetry
 } from './types';
+
+export interface PlayerMotionVisuals {
+  isMoving: boolean;
+  isSprinting: boolean;
+  jumpHeight: number;
+  squashY: number;
+  shieldActive: boolean;
+  invulnActive: boolean;
+  lookAnimT: number; // 0 = none, 0..1 = look right then left animation
+}
+
+export const WORLD_NPC_POSITIONS = {
+  dad: { x: 65.4, z: 67.2 },
+  lollipop: { x: 49.2, z: -133.2 },
+  teacher: { x: 30.2, z: -133.2 }
+} as const;
 
 interface SimVehicle {
   id: string;
@@ -81,14 +107,55 @@ export class EppingWorld {
   public readonly scene: THREE.Scene;
   public readonly camera: THREE.PerspectiveCamera;
   public readonly renderer: THREE.WebGLRenderer;
+  public readonly extras: GameplayExtrasManager;
 
   private readonly sun: THREE.DirectionalLight;
+  private readonly hemiLight: THREE.HemisphereLight;
+  private skyMat!: THREE.ShaderMaterial;
   private readonly playerGroup: THREE.Group;
+  private readonly playerRig: THREE.Group;
+  private readonly cosmeticHatSlot: THREE.Group;
+  private readonly shieldDome: THREE.Mesh;
+  private readonly shieldDomeMat: THREE.MeshStandardMaterial;
   private readonly leftLeg: THREE.Mesh;
   private readonly rightLeg: THREE.Mesh;
   private readonly leftArm: THREE.Mesh;
   private readonly rightArm: THREE.Mesh;
   private readonly backpack: THREE.Mesh;
+  private glbKidHydrated = false;
+  private currentHatStyle: HatStyleId = 'navy-school';
+
+  // Disney 12 240Hz Spring Follow-Through chains
+  private readonly backpackSpring = new SpringChain240Hz(2, {
+    naturalFreqHz: 4.5,
+    dampingRatio: 0.22,
+    restOffsetX: 0,
+    restOffsetY: 0
+  });
+  private readonly petSpring = new SpringChain240Hz(2, {
+    naturalFreqHz: 2.8,
+    dampingRatio: 0.28,
+    restOffsetX: 0,
+    restOffsetY: 0,
+    startX: HOME_SPAWN.x,
+    startY: HOME_SPAWN.z + 1.4
+  });
+  private buddyPet: BuddyPetRig | null = null;
+  private currentPetType: PetTypeId = 'none';
+
+  // G'day sound-wave ring & NPC excited wave timers
+  private readonly gdayRing: THREE.Mesh;
+  private gdayRingAge = 99;
+  private dadWaveBoost = 0;
+  private teacherWaveBoost = 0;
+  private lollipopWaveBoost = 0;
+
+  // Weather & Challenge Modes (Storm 3D rain + lightning)
+  private gameMode: GameModeId = 'sunny';
+  private readonly rainPoints: THREE.Points;
+  private readonly rainOffsets: Float32Array;
+  private lightningCooldown = 7.5;
+  private lightningFlashTimer = 0;
 
   private readonly dadArm: THREE.Group;
   private readonly teacherArm: THREE.Group;
@@ -160,8 +227,8 @@ export class EppingWorld {
     applyStudioEnvironment(this.renderer, this.scene);
 
     // 1. Lighting & Player-Tracking 2048x2048 Soft Directional Sun
-    const hemi = new THREE.HemisphereLight('#bfe4ff', '#6a8e54', 0.82);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight('#bfe4ff', '#6a8e54', 0.82);
+    this.scene.add(this.hemiLight);
 
     this.sun = new THREE.DirectionalLight('#fff5db', 1.65);
     this.sun.castShadow = true;
@@ -210,20 +277,77 @@ export class EppingWorld {
     // 6. Live Traffic Vehicles
     this.buildTrafficVehicles();
 
-    // 7. Player Avatar
+    // 7. Player Avatar (nested playerRig for squashStretch3D & sprint lean + unified cosmetic hat & shield dome)
     const playerParts = this.buildPlayerAvatar();
     this.playerGroup = playerParts.group;
-    this.playerGroup.userData.glbSwap = {
+    this.playerRig = playerParts.rig;
+    this.cosmeticHatSlot = playerParts.cosmeticHatSlot;
+    this.shieldDome = playerParts.shieldDome;
+    this.shieldDomeMat = playerParts.shieldDomeMat;
+    this.playerRig.userData.glbSwap = {
       key: 'char-kid',
       opts: { targetHeight: 1.85 },
-      addSchoolHat: true
+      isPlayerKid: true
     };
     this.leftLeg = playerParts.leftLeg;
     this.rightLeg = playerParts.rightLeg;
     this.leftArm = playerParts.leftArm;
     this.rightArm = playerParts.rightArm;
     this.backpack = playerParts.backpack;
-    this.setPlayerTransform(HOME_SPAWN, HOME_FACING, false, 0);
+    this.setCosmeticHat('navy-school');
+
+    // 7.5 Live Street Gameplay Extras (36 Stars & Gems, Rain Puddles, 4 Photo Spots, Live Magpie Swoop)
+    this.extras = new GameplayExtrasManager(this.scene);
+
+    // 7.6 Expanding Golden G'day Sound-Wave Ring
+    const gdayGeo = new THREE.RingGeometry(0.45, 0.72, 32);
+    gdayGeo.rotateX(-Math.PI / 2);
+    const gdayMat = new THREE.MeshBasicMaterial({
+      color: '#facc15',
+      transparent: true,
+      opacity: 0,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    this.gdayRing = new THREE.Mesh(gdayGeo, gdayMat);
+    this.gdayRing.position.y = 0.22;
+    this.gdayRing.visible = false;
+    this.scene.add(this.gdayRing);
+
+    // 7.7 3D Storm Rain Particles (visible in 'storm' mode)
+    const rainCount = 420;
+    const rainPositions = new Float32Array(rainCount * 3);
+    this.rainOffsets = new Float32Array(rainCount * 3);
+    for (let i = 0; i < rainCount; i += 1) {
+      this.rainOffsets[i * 3] = (Math.random() - 0.5) * 46;
+      this.rainOffsets[i * 3 + 1] = Math.random() * 24;
+      this.rainOffsets[i * 3 + 2] = (Math.random() - 0.5) * 46;
+      rainPositions[i * 3] = HOME_SPAWN.x + this.rainOffsets[i * 3];
+      rainPositions[i * 3 + 1] = this.rainOffsets[i * 3 + 1];
+      rainPositions[i * 3 + 2] = HOME_SPAWN.z + this.rainOffsets[i * 3 + 2];
+    }
+    const rainGeo = new THREE.BufferGeometry();
+    rainGeo.setAttribute('position', new THREE.BufferAttribute(rainPositions, 3));
+    const rainMat = new THREE.PointsMaterial({
+      color: '#bae6fd',
+      size: 0.26,
+      transparent: true,
+      opacity: 0.78,
+      depthWrite: false
+    });
+    this.rainPoints = new THREE.Points(rainGeo, rainMat);
+    this.rainPoints.visible = false;
+    this.scene.add(this.rainPoints);
+
+    this.setPlayerTransform(HOME_SPAWN, HOME_FACING, {
+      isMoving: false,
+      isSprinting: false,
+      jumpHeight: 0,
+      squashY: 1,
+      shieldActive: false,
+      invulnActive: false,
+      lookAnimT: 0
+    }, 0);
 
     // 8. Click-to-Walk Ground Ring Marker
     const ringGeo = new THREE.RingGeometry(0.42, 0.72, 28);
@@ -280,6 +404,7 @@ export class EppingWorld {
         key: GlbModelKey | '__TRAIN_CONSIST__';
         opts?: GlbCloneOptions;
         addSchoolHat?: boolean;
+        isPlayerKid?: boolean;
       };
       if (spec.key === '__TRAIN_CONSIST__') {
         const train = this.glbLib.buildTrainConsist(9.5);
@@ -292,15 +417,19 @@ export class EppingWorld {
         continue;
       }
       this.glbLib.replaceGroupVisuals(grp, spec.key, spec.opts, true);
-      if (spec.addSchoolHat) {
-        const hat = this.glbLib.buildBroadBrimHat();
-        grp.add(hat);
+      if (spec.isPlayerKid) {
+        this.glbKidHydrated = true;
+        this.cosmeticHatSlot.position.set(0, 1.72, 0);
+        this.cosmeticHatSlot.scale.setScalar(1.45);
         this.glbKidBones = {
           leftLeg: grp.getObjectByName('leg-left') ?? undefined,
           rightLeg: grp.getObjectByName('leg-right') ?? undefined,
           leftArm: grp.getObjectByName('arm-left') ?? undefined,
           rightArm: grp.getObjectByName('arm-right') ?? undefined
         };
+      } else if (spec.addSchoolHat) {
+        const hat = this.glbLib.buildBroadBrimHat();
+        grp.add(hat);
       }
     }
 
@@ -476,33 +605,186 @@ export class EppingWorld {
     this.confetti.length = 0;
   }
 
+  public setCosmeticHat(style: HatStyleId): void {
+    this.currentHatStyle = style;
+    while (this.cosmeticHatSlot.children.length > 0) {
+      this.cosmeticHatSlot.remove(this.cosmeticHatSlot.children[0]);
+    }
+    const hatMesh = buildCosmeticHatMesh(style);
+    this.cosmeticHatSlot.add(hatMesh);
+    if (this.glbKidHydrated) {
+      this.cosmeticHatSlot.position.set(0, 1.72, 0);
+      this.cosmeticHatSlot.scale.setScalar(1.45);
+    } else {
+      this.cosmeticHatSlot.position.set(0, 1.88, 0);
+      this.cosmeticHatSlot.scale.setScalar(1.48);
+    }
+  }
+
+  public getCosmeticHat(): HatStyleId {
+    return this.currentHatStyle;
+  }
+
+  public setBuddyPet(petType: PetTypeId, playerPos: Vec2 = HOME_SPAWN): void {
+    this.currentPetType = petType;
+    if (this.buddyPet) {
+      this.scene.remove(this.buddyPet.group);
+      this.buddyPet = null;
+    }
+    const built = buildBuddyPetMesh(petType);
+    if (built) {
+      this.buddyPet = built;
+      const startX = playerPos.x + 0.6;
+      const startZ = playerPos.z + 1.35;
+      this.buddyPet.group.position.set(startX, 0, startZ);
+      for (const n of this.petSpring.nodes) {
+        n.x = startX;
+        n.y = startZ;
+        n.vx = 0;
+        n.vy = 0;
+      }
+      this.scene.add(this.buddyPet.group);
+    }
+  }
+
+  public getBuddyPet(): PetTypeId {
+    return this.currentPetType;
+  }
+
+  public setGameMode(mode: GameModeId): void {
+    this.gameMode = mode;
+    this.extras.setGameMode(mode);
+    this.rainPoints.visible = mode === 'storm';
+
+    if (mode === 'storm') {
+      this.scene.fog = new THREE.FogExp2('#64748b', 0.0052);
+      this.skyMat.uniforms.topColor.value.set('#1e293b');
+      this.skyMat.uniforms.midColor.value.set('#475569');
+      this.skyMat.uniforms.horizonColor.value.set('#94a3b8');
+      this.sun.color.set('#cbd5e1');
+      this.sun.intensity = 0.95;
+      this.hemiLight.intensity = 0.65;
+      this.renderer.toneMappingExposure = 0.96;
+      this.lightningCooldown = 5.5 + Math.random() * 4;
+    } else if (mode === 'magpie-chaos') {
+      this.scene.fog = new THREE.FogExp2('#fef3c7', 0.0031);
+      this.skyMat.uniforms.topColor.value.set('#2563eb');
+      this.skyMat.uniforms.midColor.value.set('#f59e0b');
+      this.skyMat.uniforms.horizonColor.value.set('#fef08a');
+      this.sun.color.set('#ffedd5');
+      this.sun.intensity = 1.82;
+      this.hemiLight.intensity = 0.88;
+      this.renderer.toneMappingExposure = 1.16;
+    } else {
+      // sunny & speedrun
+      this.scene.fog = new THREE.FogExp2('#d7ecff', 0.0028);
+      this.skyMat.uniforms.topColor.value.set('#1d6fd8');
+      this.skyMat.uniforms.midColor.value.set('#77c3fb');
+      this.skyMat.uniforms.horizonColor.value.set('#fff1d6');
+      this.sun.color.set('#fff5db');
+      this.sun.intensity = 1.65;
+      this.hemiLight.intensity = 0.82;
+      this.renderer.toneMappingExposure = 1.12;
+    }
+  }
+
+  public triggerGdayRing(pos: Vec2): void {
+    this.gdayRing.position.set(pos.x, 0.22, pos.z);
+    this.gdayRing.visible = true;
+    this.gdayRingAge = 0;
+  }
+
+  public boostNpcWave(npc: 'dad' | 'lollipop' | 'teacher'): void {
+    if (npc === 'dad') this.dadWaveBoost = 2.6;
+    else if (npc === 'lollipop') this.lollipopWaveBoost = 2.6;
+    else this.teacherWaveBoost = 2.6;
+  }
+
+  public tauntMagpie(playerPos: Vec2): boolean {
+    return this.extras.triggerTauntedSwoop(playerPos, this.magpieGroup);
+  }
+
+  public projectWorldToScreen(worldPos: THREE.Vector3): { x: number; y: number } {
+    const v = worldPos.clone().project(this.camera);
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    return {
+      x: rect.left + (v.x * 0.5 + 0.5) * rect.width,
+      y: rect.top + (-v.y * 0.5 + 0.5) * rect.height
+    };
+  }
+
   public setPlayerTransform(
     pos: Vec2,
     heading: number,
-    isMoving: boolean,
+    motion: PlayerMotionVisuals,
     dt: number
   ): void {
+    const { isMoving, isSprinting, jumpHeight, squashY, shieldActive, invulnActive, lookAnimT } =
+      motion;
+
     this.playerGroup.position.set(pos.x, 0, pos.z);
-    this.playerGroup.rotation.y = heading;
+
+    // Smooth Look-Right-Then-Left check yaw swing (Disney easeInOutCubic)
+    let lookYawOffset = 0;
+    if (lookAnimT > 0 && lookAnimT < 1) {
+      if (lookAnimT < 0.35) {
+        lookYawOffset = -0.78 * easeInOutCubic(lookAnimT / 0.35);
+      } else if (lookAnimT < 0.75) {
+        lookYawOffset = -0.78 + 1.56 * easeInOutCubic((lookAnimT - 0.35) / 0.4);
+      } else {
+        lookYawOffset = 0.78 * (1 - easeInOutCubic((lookAnimT - 0.75) / 0.25));
+      }
+    }
+    this.playerGroup.rotation.y = heading + lookYawOffset;
+
+    // Disney 12 Volume-Preserving 3D Squash & Stretch (sx = sz = 1 / sqrt(sy))
+    const targetSy = shieldActive ? Math.min(squashY, 0.76) : squashY;
+    const sc = squashStretch3D(targetSy);
+    this.playerRig.scale.set(sc.sx, sc.sy, sc.sz);
+
+    // Sprint forward pitch lean
+    const desiredPitch = isMoving && isSprinting ? 0.16 : 0;
+    this.playerRig.rotation.x += (desiredPitch - this.playerRig.rotation.x) * Math.min(1, dt * 12);
+
+    // Translucent golden Hat Shield Dome above hat
+    this.shieldDome.visible = shieldActive;
+    if (shieldActive) {
+      const pulse = 1 + Math.sin(this.elapsedSec * 16) * 0.04;
+      this.shieldDome.scale.set(pulse, pulse, pulse);
+      this.shieldDomeMat.opacity = 0.36 + Math.sin(this.elapsedSec * 12) * 0.08;
+    }
+
+    // Invulnerability blink feedback after hit / checkpoint continue
+    this.playerRig.visible = !invulnActive || Math.floor(this.elapsedSec * 14) % 2 === 0;
+
+    // 240Hz Spring Follow-Through for backpack bob
+    const strideBob = isMoving && jumpHeight < 0.05 ? Math.abs(Math.sin(this.walkCycle)) * 0.08 : 0;
+    this.backpackSpring.step(0, strideBob + jumpHeight * 0.18, dt);
+    const bpOffset = this.backpackSpring.nodes[1]?.y ?? 0;
 
     if (isMoving) {
-      this.walkCycle += dt * 11.5;
-      const swing = Math.sin(this.walkCycle) * 0.62;
+      const cycleRate = isSprinting ? 16.5 : 11.5;
+      this.walkCycle += dt * cycleRate;
+      const amp = jumpHeight > 0.08 ? 0.32 : isSprinting ? 0.8 : 0.62;
+      const swing = Math.sin(this.walkCycle) * amp;
       this.leftLeg.rotation.x = swing;
       this.rightLeg.rotation.x = -swing;
-      this.leftArm.rotation.x = -swing * 0.75;
-      this.rightArm.rotation.x = swing * 0.75;
+      this.leftArm.rotation.x = -swing * 0.78;
+      this.rightArm.rotation.x = swing * 0.78;
       if (this.glbKidBones.leftLeg) this.glbKidBones.leftLeg.rotation.x = swing * 0.85;
       if (this.glbKidBones.rightLeg) this.glbKidBones.rightLeg.rotation.x = -swing * 0.85;
       if (this.glbKidBones.leftArm) this.glbKidBones.leftArm.rotation.x = -swing * 0.65;
       if (this.glbKidBones.rightArm) this.glbKidBones.rightArm.rotation.x = swing * 0.65;
-      this.backpack.position.y = 1.24 + Math.abs(Math.sin(this.walkCycle)) * 0.05;
-      this.playerGroup.position.y = Math.abs(Math.sin(this.walkCycle)) * 0.07;
+      this.backpack.position.y = 1.24 + bpOffset * 0.75;
+      this.playerRig.position.y =
+        jumpHeight + (jumpHeight < 0.05 ? Math.abs(Math.sin(this.walkCycle)) * 0.07 : 0);
 
-      this.dustCooldown -= dt;
-      if (this.dustCooldown <= 0) {
-        this.dustCooldown = 0.22;
-        this.spawnDustPuff(pos);
+      if (jumpHeight < 0.08) {
+        this.dustCooldown -= dt;
+        if (this.dustCooldown <= 0) {
+          this.dustCooldown = isSprinting ? 0.11 : 0.22;
+          this.spawnDustPuff(pos, isSprinting);
+        }
       }
     } else {
       this.leftLeg.rotation.x *= 0.82;
@@ -513,8 +795,44 @@ export class EppingWorld {
       if (this.glbKidBones.rightLeg) this.glbKidBones.rightLeg.rotation.x *= 0.82;
       if (this.glbKidBones.leftArm) this.glbKidBones.leftArm.rotation.x *= 0.82;
       if (this.glbKidBones.rightArm) this.glbKidBones.rightArm.rotation.x *= 0.82;
-      this.backpack.position.y = 1.24;
-      this.playerGroup.position.y = 0;
+      this.backpack.position.y = 1.24 + bpOffset * 0.5;
+      this.playerRig.position.y = jumpHeight;
+    }
+
+    // 240Hz Spring-driven 3D Buddy Pet hopping smoothly behind the player!
+    if (this.buddyPet) {
+      const backX = pos.x - Math.sin(heading) * 1.4 + Math.cos(heading) * 0.52;
+      const backZ = pos.z - Math.cos(heading) * 1.4 - Math.sin(heading) * 0.52;
+      this.petSpring.step(backX, backZ, dt);
+      const petNode = this.petSpring.nodes[1] ?? this.petSpring.nodes[0];
+      const petDx = petNode.x - this.buddyPet.group.position.x;
+      const petDz = petNode.y - this.buddyPet.group.position.z;
+      const petSpeed = dt > 0.0001 ? Math.hypot(petDx, petDz) / dt : 0;
+
+      this.buddyPet.group.position.set(petNode.x, 0, petNode.y);
+      if (petSpeed > 0.25) {
+        this.buddyPet.group.rotation.y = Math.atan2(petDx, petDz);
+      } else {
+        this.buddyPet.group.rotation.y = heading;
+      }
+
+      const hopHeight =
+        this.currentPetType === 'kookaburra'
+          ? 0.22 + Math.sin(this.elapsedSec * 7.5) * 0.16
+          : Math.abs(Math.sin(this.elapsedSec * (petSpeed > 0.6 ? 11 : 4.5))) *
+            (petSpeed > 0.6 ? 0.32 : 0.08);
+      this.buddyPet.body.position.y = hopHeight;
+      const petSq = squashStretch3D(1 + hopHeight * 0.35);
+      this.buddyPet.body.scale.set(petSq.sx, petSq.sy, petSq.sz);
+
+      if (this.buddyPet.tail) {
+        this.buddyPet.tail.rotation.z = Math.sin(this.elapsedSec * 14) * 0.45;
+      }
+      if (this.buddyPet.leftWing && this.buddyPet.rightWing) {
+        const wFlap = Math.sin(this.elapsedSec * 15) * 0.6;
+        this.buddyPet.leftWing.rotation.z = wFlap;
+        this.buddyPet.rightWing.rotation.z = -wFlap;
+      }
     }
   }
 
@@ -522,11 +840,19 @@ export class EppingWorld {
     dt: number,
     playerPos: Vec2,
     playerHeading: number,
-    simulateTraffic: boolean
+    simulateTraffic: boolean,
+    extrasCtx?: {
+      jumpHeight: number;
+      shieldActive: boolean;
+      invulnActive: boolean;
+      walkingPhase: boolean;
+    }
   ): {
     vehicles: VehicleTelemetry[];
     hitByVehicle: boolean;
     activeCrossingId: string | null;
+    extrasEvents: ExtrasStepEvents;
+    lightningFlash: boolean;
   } {
     this.elapsedSec += dt;
 
@@ -536,8 +862,39 @@ export class EppingWorld {
     // 2. Animate clouds
     for (let i = 0; i < this.clouds.length; i += 1) {
       const c = this.clouds[i];
-      c.position.x += dt * (1.2 + (i % 3) * 0.45);
+      c.position.x += dt * (this.gameMode === 'storm' ? 2.6 : 1.2 + (i % 3) * 0.45);
       if (c.position.x > 160) c.position.x = -120;
+    }
+
+    // 2.5 Storm 3D Rain & occasional Lightning Flash
+    let lightningFlash = false;
+    if (this.gameMode === 'storm') {
+      const rAttr = this.rainPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < rAttr.count; i += 1) {
+        let ry = this.rainOffsets[i * 3 + 1] - dt * 26;
+        if (ry < 0.2) ry += 24;
+        this.rainOffsets[i * 3 + 1] = ry;
+        rAttr.setXYZ(
+          i,
+          playerPos.x + this.rainOffsets[i * 3],
+          ry,
+          playerPos.z + this.rainOffsets[i * 3 + 2]
+        );
+      }
+      rAttr.needsUpdate = true;
+
+      if (this.lightningFlashTimer > 0) {
+        this.lightningFlashTimer -= dt;
+        this.sun.intensity = this.lightningFlashTimer > 0 ? 3.2 : 0.95;
+      } else if (extrasCtx?.walkingPhase) {
+        this.lightningCooldown -= dt;
+        if (this.lightningCooldown <= 0) {
+          this.lightningCooldown = 9 + Math.random() * 7;
+          this.lightningFlashTimer = 0.18;
+          this.sun.intensity = 3.2;
+          lightningFlash = true;
+        }
+      }
     }
 
     // 3. Animate Sydney Metro train on Epping Station corridor (x = -26)
@@ -545,19 +902,43 @@ export class EppingWorld {
     if (this.trainZ < -180) this.trainZ = 120;
     this.metroTrain.position.z = this.trainZ;
 
-    // 4. Animate waving Dad, Teacher, Lollipop Supervisor & circling Magpie
-    this.dadArm.rotation.z = 2.4 + Math.sin(this.elapsedSec * 5.2) * 0.42;
-    this.teacherArm.rotation.z = 2.4 + Math.sin(this.elapsedSec * 5.8 + 1.0) * 0.44;
-    this.lollipopArm.rotation.z = 1.65 + Math.sin(this.elapsedSec * 3.1) * 0.25;
+    // 4. Animate waving Dad, Teacher, Lollipop Supervisor (faster when G'day! boosted!) & Magpie
+    if (this.dadWaveBoost > 0) this.dadWaveBoost = Math.max(0, this.dadWaveBoost - dt);
+    if (this.teacherWaveBoost > 0) this.teacherWaveBoost = Math.max(0, this.teacherWaveBoost - dt);
+    if (this.lollipopWaveBoost > 0) this.lollipopWaveBoost = Math.max(0, this.lollipopWaveBoost - dt);
 
-    const magAngle = this.elapsedSec * 1.15;
-    this.magpieGroup.position.set(
-      52 + Math.cos(magAngle) * 10.5,
-      6.6 + Math.sin(this.elapsedSec * 2.4) * 1.1,
-      -52 + Math.sin(magAngle) * 13.5
-    );
-    this.magpieGroup.rotation.y = -magAngle;
-    const flap = Math.sin(this.elapsedSec * 14) * 0.55;
+    const dadFreq = this.dadWaveBoost > 0 ? 13.5 : 5.2;
+    const teacherFreq = this.teacherWaveBoost > 0 ? 13.5 : 5.8;
+    const lollipopFreq = this.lollipopWaveBoost > 0 ? 9.5 : 3.1;
+    this.dadArm.rotation.z = 2.4 + Math.sin(this.elapsedSec * dadFreq) * (this.dadWaveBoost > 0 ? 0.65 : 0.42);
+    this.teacherArm.rotation.z =
+      2.4 + Math.sin(this.elapsedSec * teacherFreq + 1.0) * (this.teacherWaveBoost > 0 ? 0.65 : 0.44);
+    this.lollipopArm.rotation.z =
+      1.65 + Math.sin(this.elapsedSec * lollipopFreq) * (this.lollipopWaveBoost > 0 ? 0.48 : 0.25);
+
+    // Update Gameplay Extras (collectibles, puddles, photo spots, live magpie swoop)
+    const extrasEvents = this.extras.update({
+      dt,
+      elapsedSec: this.elapsedSec,
+      playerPos,
+      jumpHeight: extrasCtx?.jumpHeight ?? 0,
+      shieldActive: extrasCtx?.shieldActive ?? false,
+      invulnActive: extrasCtx?.invulnActive ?? false,
+      walkingPhase: extrasCtx?.walkingPhase ?? false,
+      cameraPosition: this.camera.position,
+      magpieGroup: this.magpieGroup
+    });
+
+    if (!this.extras.isMagpieOverridingPosition()) {
+      const magAngle = this.elapsedSec * 1.15;
+      this.magpieGroup.position.set(
+        52 + Math.cos(magAngle) * 10.5,
+        6.6 + Math.sin(this.elapsedSec * 2.4) * 1.1,
+        -52 + Math.sin(magAngle) * 13.5
+      );
+      this.magpieGroup.rotation.y = -magAngle;
+    }
+    const flap = Math.sin(this.elapsedSec * (this.extras.isMagpieOverridingPosition() ? 22 : 14)) * 0.58;
     this.magpieLeftWing.rotation.z = flap;
     this.magpieRightWing.rotation.z = -flap;
 
@@ -664,7 +1045,7 @@ export class EppingWorld {
     }
 
     this.renderer.render(this.scene, this.camera);
-    return { vehicles: telemetry, hitByVehicle, activeCrossingId };
+    return { vehicles: telemetry, hitByVehicle, activeCrossingId, extrasEvents, lightningFlash };
   }
 
   private findPlayerCrossingApproach(pos: Vec2): string | null {
@@ -760,13 +1141,13 @@ export class EppingWorld {
     this.sun.target.updateMatrixWorld();
   }
 
-  private spawnDustPuff(pos: Vec2): void {
+  private spawnDustPuff(pos: Vec2, golden = false): void {
     const mat = new THREE.MeshBasicMaterial({
-      color: '#f5efe2',
+      color: golden ? '#fde047' : '#f5efe2',
       transparent: true,
-      opacity: 0.55
+      opacity: golden ? 0.78 : 0.55
     });
-    const mesh = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), mat);
+    const mesh = new THREE.Mesh(new THREE.SphereGeometry(golden ? 0.2 : 0.16, 8, 8), mat);
     mesh.position.set(
       pos.x + (Math.random() - 0.5) * 0.25,
       0.16,
@@ -776,10 +1157,10 @@ export class EppingWorld {
     this.dustPuffs.push({
       mesh,
       age: 0,
-      maxAge: 0.45,
-      vx: (Math.random() - 0.5) * 0.6,
-      vy: 0.7 + Math.random() * 0.4,
-      vz: (Math.random() - 0.5) * 0.6
+      maxAge: golden ? 0.52 : 0.45,
+      vx: (Math.random() - 0.5) * 0.7,
+      vy: (golden ? 1.0 : 0.7) + Math.random() * 0.4,
+      vz: (Math.random() - 0.5) * 0.7
     });
   }
 
@@ -793,6 +1174,18 @@ export class EppingWorld {
       (this.clickMarker.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.85;
     } else {
       (this.clickMarker.material as THREE.MeshBasicMaterial).opacity = 0;
+    }
+
+    // Expanding G'day sound-wave ring
+    if (this.gdayRingAge < 0.65) {
+      this.gdayRingAge += dt;
+      const t = this.gdayRingAge / 0.65;
+      const scale = 0.8 + t * 8.2;
+      this.gdayRing.scale.set(scale, scale, 1);
+      (this.gdayRing.material as THREE.MeshBasicMaterial).opacity = (1 - t) * 0.9;
+    } else if (this.gdayRing.visible) {
+      this.gdayRing.visible = false;
+      (this.gdayRing.material as THREE.MeshBasicMaterial).opacity = 0;
     }
 
     // Walking dust puffs
@@ -864,6 +1257,7 @@ export class EppingWorld {
         }
       `
     });
+    this.skyMat = skyMat;
     this.scene.add(new THREE.Mesh(skyGeo, skyMat));
   }
 
@@ -2070,6 +2464,10 @@ export class EppingWorld {
 
   private buildPlayerAvatar(): {
     group: THREE.Group;
+    rig: THREE.Group;
+    cosmeticHatSlot: THREE.Group;
+    shieldDome: THREE.Mesh;
+    shieldDomeMat: THREE.MeshStandardMaterial;
     leftLeg: THREE.Mesh;
     rightLeg: THREE.Mesh;
     leftArm: THREE.Mesh;
@@ -2078,14 +2476,17 @@ export class EppingWorld {
   } {
     const group = new THREE.Group();
 
-    // Soft ground contact shadow disc
+    // Soft ground contact shadow disc (stays glued to ground even while jumping!)
     const shadow = new THREE.Mesh(
       new THREE.CircleGeometry(0.55, 20),
-      new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.28 })
+      new THREE.MeshBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.3 })
     );
     shadow.rotation.x = -Math.PI / 2;
     shadow.position.y = 0.06;
     group.add(shadow);
+
+    const rig = new THREE.Group();
+    group.add(rig);
 
     const navyMat = new THREE.MeshStandardMaterial({ color: '#1d4ed8', roughness: 0.65 });
     const darkNavy = new THREE.MeshStandardMaterial({ color: '#172554', roughness: 0.75 });
@@ -2098,22 +2499,22 @@ export class EppingWorld {
     const leftLeg = new THREE.Mesh(legGeo, darkNavy);
     leftLeg.position.set(-0.16, 0.68, 0);
     leftLeg.castShadow = true;
-    group.add(leftLeg);
+    rig.add(leftLeg);
 
     const rightLeg = new THREE.Mesh(legGeo, darkNavy);
     rightLeg.position.set(0.16, 0.68, 0);
     rightLeg.castShadow = true;
-    group.add(rightLeg);
+    rig.add(rightLeg);
 
     // Epping Public School navy & gold uniform polo torso
     const torso = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.72, 0.36), navyMat);
     torso.position.y = 1.06;
     torso.castShadow = true;
-    group.add(torso);
+    rig.add(torso);
 
     const goldBand = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.14, 0.38), goldMat);
     goldBand.position.y = 1.18;
-    group.add(goldBand);
+    rig.add(goldBand);
 
     // Bobbing school backpack (on back: -Z in local space since avatar faces +Z when heading=0)
     const backpack = new THREE.Mesh(
@@ -2122,7 +2523,7 @@ export class EppingWorld {
     );
     backpack.position.set(0, 1.24, -0.28);
     backpack.castShadow = true;
-    group.add(backpack);
+    rig.add(backpack);
 
     // Arms
     const armGeo = new THREE.BoxGeometry(0.18, 0.58, 0.2);
@@ -2130,36 +2531,61 @@ export class EppingWorld {
     const leftArm = new THREE.Mesh(armGeo, navyMat);
     leftArm.position.set(-0.42, 1.32, 0);
     leftArm.castShadow = true;
-    group.add(leftArm);
+    rig.add(leftArm);
 
     const rightArm = new THREE.Mesh(armGeo, navyMat);
     rightArm.position.set(0.42, 1.32, 0);
     rightArm.castShadow = true;
-    group.add(rightArm);
+    rig.add(rightArm);
 
     // Head
     const head = new THREE.Mesh(new THREE.SphereGeometry(0.28, 14, 12), skinMat);
     head.position.y = 1.7;
     head.castShadow = true;
-    group.add(head);
+    rig.add(head);
 
-    // Broad-brim navy Aussie school sun hat (No Hat, No Play!)
-    const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.53, 0.06, 18), darkNavy);
-    brim.position.y = 1.88;
-    brim.castShadow = true;
-    group.add(brim);
+    // Unified Cosmetic Hat Slot (preserved across GLB char-kid hydration!)
+    const cosmeticHatSlot = new THREE.Group();
+    cosmeticHatSlot.name = 'cosmetic-hat-slot';
+    cosmeticHatSlot.userData.keepWithGlb = true;
+    cosmeticHatSlot.position.set(0, 1.88, 0);
+    cosmeticHatSlot.scale.setScalar(1.48);
+    rig.add(cosmeticHatSlot);
 
-    const crown = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.29, 0.22, 14), darkNavy);
-    crown.position.y = 2.0;
-    crown.castShadow = true;
-    group.add(crown);
-
-    const hatBand = new THREE.Mesh(new THREE.CylinderGeometry(0.295, 0.295, 0.06, 14), goldMat);
-    hatBand.position.y = 1.92;
-    group.add(hatBand);
+    // Glowing Translucent Golden Protective Shield Dome above hat (for Magpie Swoop!)
+    const shieldDomeMat = new THREE.MeshStandardMaterial({
+      color: '#fde047',
+      emissive: '#f59e0b',
+      emissiveIntensity: 0.85,
+      transparent: true,
+      opacity: 0.38,
+      roughness: 0.15,
+      metalness: 0.25,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    const shieldDome = new THREE.Mesh(
+      new THREE.SphereGeometry(1.18, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.62),
+      shieldDomeMat
+    );
+    shieldDome.position.set(0, 1.32, 0);
+    shieldDome.visible = false;
+    shieldDome.userData.keepWithGlb = true;
+    rig.add(shieldDome);
 
     this.scene.add(group);
-    return { group, leftLeg, rightLeg, leftArm, rightArm, backpack };
+    return {
+      group,
+      rig,
+      cosmeticHatSlot,
+      shieldDome,
+      shieldDomeMat,
+      leftLeg,
+      rightLeg,
+      leftArm,
+      rightArm,
+      backpack
+    };
   }
 
   private buildBusMesh(): THREE.Group {

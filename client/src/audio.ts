@@ -1,8 +1,8 @@
 /**
  * Game Audio Manager:
- * - Plays joyful Google Lyria-002 morning walk BGM (`/assets/audio/morning-walk-bgm.mp3`)
+ * - Plays joyful Google Lyria-002 morning walk BGM (`/assets/audio/morning-walk-bgm.mp3?v=v4-lyria`)
  *   with smooth fade-out during Veo 3.1 cutscenes and fade-in when walking resumes.
- * - Lightweight Web Audio SFX for warm, kid-friendly game feedback.
+ * - Lightweight Web Audio SFX for warm, kid-friendly arcade game feedback.
  */
 class GameAudio {
   private ctx: AudioContext | null = null;
@@ -102,7 +102,8 @@ class GameAudio {
     durationSec: number,
     type: OscillatorType,
     volume: number,
-    delaySec = 0
+    delaySec = 0,
+    endFreq?: number
   ): void {
     const ctx = this.ensureContext();
     if (!ctx) return;
@@ -112,19 +113,146 @@ class GameAudio {
     const gain = ctx.createGain();
     osc.type = type;
     osc.frequency.setValueAtTime(freq, now);
+    if (endFreq !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(20, endFreq), now + durationSec);
+    }
 
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.exponentialRampToValueAtTime(volume, now + 0.015);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.014);
     gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
 
     osc.connect(gain);
     gain.connect(ctx.destination);
     osc.start(now);
-    osc.stop(now + durationSec + 0.02);
+    osc.stop(now + durationSec + 0.025);
+  }
+
+  private playNoiseBurst(
+    durationSec: number,
+    volume: number,
+    filterType: BiquadFilterType,
+    filterFreq: number,
+    delaySec = 0
+  ): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime + delaySec;
+    const sampleCount = Math.max(1, Math.floor(ctx.sampleRate * durationSec));
+    const buffer = ctx.createBuffer(1, sampleCount, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < sampleCount; i += 1) {
+      data[i] = Math.random() * 2 - 1;
+    }
+
+    const src = ctx.createBufferSource();
+    src.buffer = buffer;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = filterType;
+    filter.frequency.setValueAtTime(filterFreq, now);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.exponentialRampToValueAtTime(volume, now + 0.012);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(ctx.destination);
+    src.start(now);
+    src.stop(now + durationSec + 0.02);
   }
 
   public playStep(): void {
     this.playTone(150 + Math.random() * 25, 0.05, 'triangle', 0.03);
+  }
+
+  public playJump(): void {
+    this.playTone(280, 0.16, 'sine', 0.12, 0, 620);
+    this.playTone(420, 0.11, 'triangle', 0.06, 0.03, 740);
+  }
+
+  public playLand(): void {
+    this.playTone(165, 0.09, 'triangle', 0.09, 0, 72);
+  }
+
+  public playStarCollect(combo = 1): void {
+    const clamped = Math.max(1, Math.min(8, combo));
+    const base = 587.33 * Math.pow(1.06, clamped - 1);
+    this.playTone(base, 0.13, 'triangle', 0.13, 0);
+    this.playTone(base * 1.25, 0.18, 'sine', 0.12, 0.055);
+  }
+
+  public playSplash(): void {
+    this.playNoiseBurst(0.22, 0.12, 'bandpass', 1100, 0);
+    this.playTone(340, 0.15, 'sine', 0.08, 0.02, 160);
+  }
+
+  public playShield(): void {
+    this.playTone(392, 0.18, 'sine', 0.12, 0, 587.33);
+    this.playTone(783.99, 0.24, 'triangle', 0.09, 0.05, 880);
+  }
+
+  public playMagpieAlert(): void {
+    this.playTone(960, 0.11, 'sawtooth', 0.09, 0, 1280);
+    this.playTone(1240, 0.12, 'sawtooth', 0.09, 0.13, 860);
+    this.playTone(1040, 0.14, 'triangle', 0.09, 0.27, 1380);
+  }
+
+  public playPhotoSnap(): void {
+    this.playNoiseBurst(0.06, 0.14, 'highpass', 2200, 0);
+    this.playTone(1320, 0.07, 'sine', 0.09, 0.03);
+    this.playTone(1760, 0.12, 'triangle', 0.08, 0.09);
+  }
+
+  public playLookCheck(): void {
+    this.playTone(523.25, 0.11, 'sine', 0.11, 0);
+    this.playTone(659.25, 0.11, 'sine', 0.11, 0.09);
+    this.playTone(987.77, 0.18, 'triangle', 0.12, 0.18);
+  }
+
+  public playHeartLoss(): void {
+    this.playTone(280, 0.16, 'sawtooth', 0.12, 0, 185);
+    this.playTone(190, 0.24, 'triangle', 0.13, 0.13, 110);
+  }
+
+  public playCheckpoint(): void {
+    this.playTone(440, 0.11, 'triangle', 0.1, 0);
+    this.playTone(554.37, 0.11, 'triangle', 0.1, 0.08);
+    this.playTone(659.25, 0.2, 'sine', 0.11, 0.16);
+  }
+
+  public playRankFanfare(): void {
+    const chord = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    chord.forEach((freq, idx) => {
+      this.playTone(freq, 0.34, 'triangle', 0.13, idx * 0.085);
+    });
+  }
+
+  public playGdayBell(): void {
+    this.playTone(1174.66, 0.15, 'sine', 0.12, 0);
+    this.playTone(1567.98, 0.26, 'sine', 0.13, 0.08);
+  }
+
+  public playTrainHorn(): void {
+    // Classic Sydney two-tone rail chime horn
+    this.playTone(311.13, 0.42, 'sawtooth', 0.08, 0);
+    this.playTone(392.0, 0.42, 'triangle', 0.1, 0);
+    this.playTone(311.13, 0.28, 'sawtooth', 0.07, 0.46);
+    this.playTone(466.16, 0.28, 'triangle', 0.09, 0.46);
+  }
+
+  public playCarBeep(): void {
+    this.playTone(440, 0.09, 'square', 0.055, 0);
+    this.playTone(554.37, 0.09, 'square', 0.055, 0);
+    this.playTone(440, 0.09, 'square', 0.055, 0.13);
+    this.playTone(554.37, 0.09, 'square', 0.055, 0.13);
+  }
+
+  public playThunder(): void {
+    this.playNoiseBurst(0.75, 0.11, 'lowpass', 240, 0.05);
+    this.playTone(72, 0.65, 'sine', 0.09, 0.08, 38);
   }
 
   public playQuestTrigger(): void {

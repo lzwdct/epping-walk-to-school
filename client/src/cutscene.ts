@@ -3,7 +3,7 @@ import type { ScenarioDef } from './types';
 
 /**
  * Fullscreen Cinematic Cutscene Player:
- * - Preloads `/assets/cutscenes/<id>.mp4` (`preload="auto"`, `playsinline`).
+ * - Preloads `/assets/cutscenes/<id>.mp4?v=v5-all-veo31-glb` (`preload="auto"`, `playsinline`).
  * - Plays real MP4 `<video>` fullscreen with mute/unmute, progress bar, subtitles, and Skip [ESC].
  * - Automatically falls back to an animated Canvas storyboard + Australian English Web Speech (`en-AU`)
  *   ONLY if the MP4 fails to load.
@@ -58,7 +58,7 @@ export class CutscenePlayer {
     this.muteBtn.addEventListener('click', () => this.toggleMute());
     this.skipBtn.addEventListener('click', () => this.skip());
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.isPlaying) {
+      if (e.code === 'Escape' && this.isPlaying) {
         e.preventDefault();
         this.skip();
       }

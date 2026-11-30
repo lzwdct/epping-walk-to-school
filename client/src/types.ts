@@ -74,6 +74,8 @@ export interface VehicleTelemetry {
   speed: number;
 }
 
+export type GameModeId = 'sunny' | 'storm' | 'magpie-chaos' | 'speedrun';
+
 export interface ScenarioChoice {
   label: string;
   isSafe: boolean;
@@ -93,7 +95,7 @@ export interface ScenarioDef {
   subtitleLines: string[];
   narrationText: string;
   promptQuestion: string;
-  choices: [ScenarioChoice, ScenarioChoice];
+  choices: ScenarioChoice[];
   triggerPos: Vec2;
   triggerRadius: number;
   accentColor: string;
@@ -131,4 +133,6 @@ export interface MinimapSnapshot {
   vehicles: VehicleTelemetry[];
   trainZ: number;
   elapsedSec: number;
+  stars: { x: number; z: number; kind: 'star' | 'gem' }[];
+  photoSpots: { x: number; z: number; snapped: boolean }[];
 }

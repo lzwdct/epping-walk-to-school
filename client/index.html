@@ -11,25 +11,100 @@
       <!-- 3D Three.js Canvas Mount -->
       <div id="game-viewport" aria-label="3D Epping NSW Walking to School Map"></div>
 
+      <!-- Screen FX Overlays (Floating Popups, Camera Shutter Flash & Storm Lightning) -->
+      <div id="fx-layer" aria-hidden="true"></div>
+      <div id="camera-flash" class="screen-flash hidden" aria-hidden="true"></div>
+      <div id="lightning-flash" class="screen-flash lightning-flash hidden" aria-hidden="true"></div>
+
       <!-- Title / Start Overlay -->
       <div id="start-overlay" class="modal-backdrop">
         <div class="start-card">
-          <div class="pill-tag">EPPING NSW 2121 • ROAD &amp; WALKING SAFETY</div>
-          <h1>Epping Safe Walk to School</h1>
-          <p class="lead">
-            Walk safely from home on <strong>Oxford Street</strong>, past <strong>Epping Station</strong>,
-            along leafy <strong>Pembroke Street</strong> and <strong>Epping Oval</strong>, across the
-            <strong>Norfolk Rd 40 km/h School Zone</strong> to <strong>Epping Public School</strong>!
-          </p>
-          <div class="feature-grid">
-            <div class="feat-item"><span>🧭</span><strong>Real Epping Turns</strong><small>Oxford St → Pembroke St → Epping Oval → Norfolk Rd</small></div>
-            <div class="feat-item"><span>🚗</span><strong>Aussie Left-Hand Drive</strong><small>Stop, Look, Listen &amp; Think at crossings</small></div>
-            <div class="feat-item"><span>🎬</span><strong>Interactive Quests</strong><small>Dad’s Checklist + 6 random safety missions</small></div>
+          <div class="start-header">
+            <div class="pill-tag">EPPING NSW 2121 • ROAD &amp; WALKING SAFETY v2.0</div>
+            <h1>Epping Safe Walk to School</h1>
+            <p class="lead compact-lead">
+              Walk, jump puddles, snap Sydney landmarks, dodge spring magpies &amp; cross safely from
+              <strong>Oxford St</strong> → <strong>Pembroke St</strong> → <strong>Epping Oval</strong> →
+              <strong>Epping Public School</strong> before the 9:00 AM bell!
+            </p>
           </div>
-          <div class="controls-hint">
-            Move with <strong>WASD / Arrow Keys</strong> or <strong>Click / Tap</strong> anywhere along the footpath
+
+          <div class="start-columns">
+            <!-- Left Column: Player, Mode & Cosmetics -->
+            <div class="start-col">
+              <div class="panel-block">
+                <div class="panel-row-head">
+                  <span class="panel-label">👤 Walker Name</span>
+                  <span id="start-bank-stars" class="bank-stars-pill">⭐ 0 Banked</span>
+                </div>
+                <div class="name-row">
+                  <button type="button" class="chip-btn name-chip" data-player-name="Henry">Henry</button>
+                  <button type="button" class="chip-btn name-chip" data-player-name="Roy">Roy</button>
+                  <input
+                    id="player-name-input"
+                    type="text"
+                    maxlength="16"
+                    placeholder="Your name..."
+                    aria-label="Walker Name"
+                  />
+                </div>
+              </div>
+
+              <div class="panel-block">
+                <div class="panel-row-head">
+                  <span class="panel-label">🌦️ Weather &amp; Challenge Mode</span>
+                </div>
+                <div id="start-mode-grid" class="mode-grid">
+                  <button type="button" class="mode-pill active" data-mode="sunny">
+                    <span>☀️ Sunny Morning</span><small>1.0× · Classic Quests</small>
+                  </button>
+                  <button type="button" class="mode-pill" data-mode="storm">
+                    <span>🌧️ Sydney Storm</span><small>1.5× · Rain + 11 Puddles</small>
+                  </button>
+                  <button type="button" class="mode-pill" data-mode="magpie-chaos">
+                    <span>🐦 Magpie Chaos</span><small>2.0× · Swoop Frenzy!</small>
+                  </button>
+                  <button type="button" class="mode-pill" data-mode="speedrun">
+                    <span>🏁 Speedrun Race</span><small>1.5× · Non-Stop Arcade</small>
+                  </button>
+                </div>
+              </div>
+
+              <div class="panel-block">
+                <div class="panel-row-head">
+                  <span class="panel-label">🧢 School Hats &amp; 🐾 3D Buddy Pets</span>
+                </div>
+                <div id="start-hat-list" class="cosmetic-strip"></div>
+                <div id="start-pet-list" class="cosmetic-strip"></div>
+              </div>
+            </div>
+
+            <!-- Right Column: Controls & Hall of Fame -->
+            <div class="start-col">
+              <div class="panel-block">
+                <div class="panel-row-head">
+                  <span class="panel-label">🎮 Super Moves</span>
+                </div>
+                <div class="moves-mini-grid">
+                  <div><strong>WASD / Tap</strong><span>Walk</span></div>
+                  <div><strong>Space</strong><span>Jump Puddles</span></div>
+                  <div><strong>Shift</strong><span>Sprint Boost</span></div>
+                  <div><strong>E / C</strong><span>Hat Shield</span></div>
+                  <div><strong>Q</strong><span>Look R &amp; L</span></div>
+                  <div><strong>F / H</strong><span>Photo / G'day!</span></div>
+                </div>
+              </div>
+
+              <div class="panel-block leaderboard-block">
+                <div class="panel-row-head">
+                  <span class="panel-label">🏆 Top 5 Hall of Fame</span>
+                </div>
+                <div id="start-leaderboard" class="leaderboard-list"></div>
+              </div>
+            </div>
           </div>
-          <button id="start-game-btn" type="button" class="primary-btn">
+
+          <button id="start-game-btn" type="button" class="primary-btn start-cta">
             🎒 Start Safe Walk to School
           </button>
         </div>
@@ -40,7 +115,10 @@
         <!-- Top-Left Route & Progress Pill -->
         <div class="hud-top-left">
           <div class="hud-card brand-pill">
-            <div class="hud-title">🏫 Epping Safe Walk</div>
+            <div class="brand-row">
+              <span class="hud-title">🏫 Epping Safe Walk</span>
+              <span id="hud-mode-badge" class="mode-tag">☀️ 1.0×</span>
+            </div>
             <div id="hud-leg-label" class="hud-sub">Home — Crandon Rd / Oxford St East</div>
           </div>
           <div class="hud-card stats-row">
@@ -53,6 +131,18 @@
           </div>
         </div>
 
+        <!-- Top-Center Arcade Strip -->
+        <div id="arcade-strip" class="arcade-strip">
+          <div id="hud-hearts" class="arcade-pill hearts-pill" title="Hearts">❤️❤️❤️</div>
+          <div class="arcade-pill score-pill">
+            <span id="hud-score">0</span><small>pts</small>
+            <span id="hud-combo" class="combo-badge hidden">x2</span>
+          </div>
+          <div id="hud-clock" class="arcade-pill clock-pill" title="School Bell Countdown">🔔 8:55 · 3:00</div>
+          <div id="hud-stars" class="arcade-pill stars-pill" title="Stars & Gems">⭐ 0/36</div>
+          <div id="hud-photos" class="arcade-pill photos-pill" title="Sydney Discovery Photos">📷 0/4</div>
+        </div>
+
         <!-- Top-Right Google-Maps-Style Epping Minimap -->
         <div class="minimap-shell">
           <div class="minimap-header">
@@ -62,17 +152,56 @@
           <canvas id="minimap-canvas" width="210" height="210"></canvas>
         </div>
 
-        <!-- Road Crossing Alert Banner -->
+        <!-- Road Crossing & Magpie Swoop Alert Banner -->
         <div id="crossing-banner" class="crossing-banner hidden" role="status" aria-live="polite"></div>
+
+        <!-- Photo Spot Proximity Prompt -->
+        <div id="photo-prompt" class="photo-prompt hidden" role="status" aria-live="polite"></div>
 
         <!-- Bottom Feedback Toast -->
         <div id="hud-toast" class="hud-toast hidden" role="status" aria-live="polite"></div>
 
         <!-- Bottom-Left Controls Hint -->
         <div class="hud-controls-chip">
-          <span><strong>WASD / Arrows</strong> or <strong>Click Footpath</strong></span>
+          <span><strong>WASD</strong> Walk</span>
           <span>•</span>
-          <span>Follow golden arrows to Epping Public School</span>
+          <span><strong>Space</strong> Jump</span>
+          <span>•</span>
+          <span><strong>Shift</strong> Sprint</span>
+          <span>•</span>
+          <span><strong>E</strong> Shield</span>
+          <span>•</span>
+          <span><strong>H</strong> G'day!</span>
+        </div>
+
+        <!-- Bottom-Right Interactive Action Pad -->
+        <div id="action-pad" class="action-pad">
+          <div class="stamina-shell" title="Sprint Stamina">
+            <span class="stamina-label">⚡ STAMINA</span>
+            <div class="stamina-track">
+              <div id="stamina-fill" class="stamina-fill"></div>
+            </div>
+          </div>
+          <div class="action-grid">
+            <button id="btn-jump" type="button" class="action-btn">
+              <span>⬆️ Jump</span><kbd>Space</kbd>
+            </button>
+            <button id="btn-sprint" type="button" class="action-btn">
+              <span>⚡ Sprint</span><kbd>Shift</kbd>
+            </button>
+            <button id="btn-shield" type="button" class="action-btn">
+              <span>🛡️ Shield</span><kbd>E</kbd>
+            </button>
+            <button id="btn-look" type="button" class="action-btn">
+              <span>👀 Look</span><kbd>Q</kbd>
+            </button>
+            <button id="btn-snap" type="button" class="action-btn">
+              <span>📷 Snap</span><kbd>F</kbd>
+            </button>
+            <button id="btn-gday" type="button" class="action-btn gday-btn">
+              <span>📢 G'day!</span><kbd>H</kbd>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -110,41 +239,78 @@
       <!-- Safety Quest Choice Modal (Revealed ONLY AFTER Cutscene Ends or Skip Clicked) -->
       <div id="choice-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="choice-card">
-          <div id="choice-badge" class="pill-tag">Safety Quest</div>
+          <div class="choice-top-row">
+            <div id="choice-badge" class="pill-tag">Safety Quest</div>
+            <div id="choice-speed-hint" class="speed-bonus-pill">⚡ Fast Thinker Bonus (+150): 6.0s</div>
+          </div>
           <h2 id="choice-title">Safety Decision</h2>
           <p id="choice-question" class="choice-question"></p>
           <div id="choice-buttons" class="choice-buttons"></div>
+          <div class="choice-kbd-hint">Click an option or press <strong>1 / 2 / 3</strong> (or <strong>A / B / C</strong>)</div>
         </div>
       </div>
 
-      <!-- 1-Mistake Educational Safety Lesson & Restart Modal -->
+      <!-- Frustration-Free Educational Safety Lesson Modal (NEVER forces restart from Home!) -->
       <div id="lesson-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="lesson-card">
           <div class="lesson-icon">🛑</div>
-          <div class="pill-tag danger-tag">SAFETY LESSON — LET'S TRY AGAIN!</div>
+          <div id="lesson-tag" class="pill-tag danger-tag">SAFETY LESSON — TRY AGAIN RIGHT HERE!</div>
           <h2 id="lesson-title">Safety Reminder</h2>
           <p id="lesson-body" class="lesson-body"></p>
-          <button id="lesson-restart-btn" type="button" class="primary-btn">
-            🏠 Walk Again From Home
-          </button>
+          <div class="lesson-actions">
+            <button id="lesson-primary-btn" type="button" class="primary-btn">
+              🎯 Try This Quest Again
+            </button>
+            <button id="lesson-restart-btn" type="button" class="secondary-link-btn">
+              🏠 Start Fresh From Home
+            </button>
+          </div>
         </div>
       </div>
 
       <!-- Victory Celebration Modal -->
       <div id="victory-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true">
         <div class="victory-card">
-          <div class="victory-trophy">🏆🎉</div>
-          <div class="pill-tag success-tag">ARRIVED SAFELY AT EPPING PUBLIC SCHOOL!</div>
-          <h2>You're an Epping Road Safety Star!</h2>
-          <p class="lead">
-            Welcome to <strong>Epping Public School (2–16 Norfolk Rd, Epping NSW 2121)</strong>!
-            You made smart, calm, safe choices all the way from home.
-          </p>
-          <div id="victory-time" class="victory-time"></div>
-          <div id="victory-badges" class="badges-grid"></div>
-          <button id="victory-replay-btn" type="button" class="primary-btn">
-            🎒 Walk Again (New Random Quests)
-          </button>
+          <div class="victory-top-banner">
+            <div id="victory-rank-badge" class="rank-medallion rank-s">S</div>
+            <div class="victory-headline">
+              <div class="pill-tag success-tag">ARRIVED SAFELY AT EPPING PUBLIC SCHOOL!</div>
+              <h2 id="victory-title">Awesome Walk, Henry!</h2>
+              <div id="victory-time" class="victory-time"></div>
+            </div>
+          </div>
+
+          <div id="victory-unlock-banner" class="unlock-banner hidden"></div>
+
+          <div id="victory-breakdown" class="score-breakdown"></div>
+
+          <div class="victory-columns">
+            <div class="panel-block">
+              <div class="panel-row-head">
+                <span class="panel-label">🧢 Switch Hat &amp; 🐾 Buddy Pet</span>
+                <span id="victory-bank-stars" class="bank-stars-pill">⭐ 0 Banked</span>
+              </div>
+              <div id="victory-hat-list" class="cosmetic-strip"></div>
+              <div id="victory-pet-list" class="cosmetic-strip"></div>
+              <div id="victory-badges" class="badges-grid compact-badges"></div>
+            </div>
+
+            <div class="panel-block leaderboard-block">
+              <div class="panel-row-head">
+                <span class="panel-label">🏆 Top 5 Hall of Fame</span>
+              </div>
+              <div id="victory-leaderboard" class="leaderboard-list"></div>
+            </div>
+          </div>
+
+          <div class="victory-actions">
+            <button id="victory-replay-btn" type="button" class="primary-btn">
+              🎒 Walk Again
+            </button>
+            <button id="victory-menu-btn" type="button" class="secondary-btn">
+              🌦️ Change Mode / Name
+            </button>
+          </div>
         </div>
       </div>
     </div>

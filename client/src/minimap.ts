@@ -182,8 +182,33 @@ export class EppingMinimap {
       ctx.fill();
     }
 
-    // 8. Quest Pins (Golden pulsing remaining vs Green completed checks)
+    // 7.5 Remaining Collectibles (faint stars & purple gems) + Uncollected Photo Spots (cyan pins)
+    for (const st of snap.stars) {
+      const sp = this.toMap(st.x, st.z);
+      ctx.fillStyle = st.kind === 'gem' ? 'rgba(192, 132, 252, 0.78)' : 'rgba(253, 224, 71, 0.45)';
+      ctx.beginPath();
+      ctx.arc(sp.mx, sp.my, st.kind === 'gem' ? 2.1 : 1.35, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     const pulse = 0.5 + 0.5 * Math.sin(snap.elapsedSec * 5.2);
+    for (const ph of snap.photoSpots) {
+      if (ph.snapped) continue;
+      const php = this.toMap(ph.x, ph.z);
+      ctx.fillStyle = `rgba(56, 189, 248, ${0.32 + pulse * 0.35})`;
+      ctx.beginPath();
+      ctx.arc(php.mx, php.my, 4.4 + pulse * 1.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#38bdf8';
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.arc(php.mx, php.my, 2.7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    // 8. Quest Pins (Golden pulsing remaining vs Green completed checks)
     for (const q of snap.activeQuests) {
       const qp = this.toMap(q.scenario.triggerPos.x, q.scenario.triggerPos.z);
       if (q.completed) {

@@ -70,6 +70,13 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
         feedbackTitle: 'Danger — Reversing Blind Spot!',
         feedbackBody:
           'Never run behind a reversing car! Drivers often cannot see children behind tall SUVs or utes. Always stop well back and wait.'
+      },
+      {
+        label: 'Step off the footpath onto Oxford Street to walk around the back of the car.',
+        isSafe: false,
+        feedbackTitle: 'Stay Off the Roadway!',
+        feedbackBody:
+          'Stepping onto the busy road to dodge a driveway puts you in live traffic! Wait patiently on the footpath until the driveway is clear.'
       }
     ],
     triggerPos: { x: 58.6, z: 62 },
@@ -102,11 +109,18 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
           'Safe adults ask other adults for help — never kids! Stepping away and going straight to a busy shop or trusted adult keeps you safe.'
       },
       {
-        label: 'Walk over to their car to help them out.',
+        label: 'Walk over to their car to see if you can help them find what they lost.',
         isSafe: false,
         feedbackTitle: 'Never Go Near a Stranger’s Car!',
         feedbackBody:
           'Even if someone says they are in trouble or lost a pet, never follow them or go near their car. Say NO and get help from a trusted adult.'
+      },
+      {
+        label: 'Stay by the car window and chat so you don’t seem rude.',
+        isSafe: false,
+        feedbackTitle: 'Safety Comes Before Politeness!',
+        feedbackBody:
+          'You never need to stay and chat with a stranger by a car. Keep a big safe distance and go straight to a busy shop or trusted adult.'
       }
     ],
     triggerPos: { x: 10, z: 62 },
@@ -144,6 +158,13 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
         feedbackTitle: 'Never Accept Unplanned Rides!',
         feedbackBody:
           'NSW Police warn kids never to enter a vehicle with anyone unless parents planned it ahead of time. Step away and tell a trusted adult immediately.'
+      },
+      {
+        label: 'Lean right up to the open car door to ask them your dad’s name.',
+        isSafe: false,
+        feedbackTitle: 'Keep Back From the Kerb!',
+        feedbackBody:
+          'Never step right up to an unfamiliar car door! Stay well back on the footpath, say NO loudly, and head straight to a trusted adult or school.'
       }
     ],
     triggerPos: { x: 0, z: 42 },
@@ -176,11 +197,18 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
           'Well done! Ausgrid and Endeavour Energy warn never to go within 10 metres of a fallen wire — electricity can travel through wet ground!'
       },
       {
-        label: 'Jump quickly over the wire or push it aside with a dry stick.',
+        label: 'Take a big running jump right over the wire so your shoes don’t touch it.',
         isSafe: false,
         feedbackTitle: 'Danger — Live Powerline!',
         feedbackBody:
-          'Never touch, jump over, or poke a fallen powerline with anything! Keep at least 10 metres clear and report it to an adult right away.'
+          'Never jump over a fallen wire! High-voltage electricity can arc through air and travel through wet ground up to 10 metres away.'
+      },
+      {
+        label: 'Push the wire off the footpath using a dry gum-tree branch.',
+        isSafe: false,
+        feedbackTitle: 'Never Poke a Fallen Wire!',
+        feedbackBody:
+          'Even a wooden stick can conduct deadly high-voltage electricity — especially when damp! Stay 10 metres back and alert an adult immediately.'
       }
     ],
     triggerPos: { x: 0, z: 4 },
@@ -213,11 +241,18 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
           'Ripper choice! Standing still with arms folded and no direct eye contact makes you boring to a loose dog so it safely loses interest.'
       },
       {
-        label: 'Scream and sprint away, or reach your hand out to pat its head.',
+        label: 'Scream and sprint as fast as you can down Pembroke Street.',
         isSafe: false,
-        feedbackTitle: 'Never Run From or Pat Unknown Dogs!',
+        feedbackTitle: 'Never Run From a Loose Dog!',
         feedbackBody:
-          'Running makes dogs chase, and reaching toward an unfamiliar dog can startle it. Always Stand Like a Tree and ask owners before patting any dog.'
+          'Running triggers a dog’s chase instinct — and dogs are much faster than people! Stand still like a Tree and stay quiet.'
+      },
+      {
+        label: 'Reach your hand straight over its head to pat it and offer your lunch.',
+        isSafe: false,
+        feedbackTitle: 'Never Pat Unfamiliar Dogs!',
+        feedbackBody:
+          'Reaching toward an excited, unknown dog can startle it into nipping. Always Stand Like a Tree and only pat dogs when an owner says it’s okay.'
       }
     ],
     triggerPos: { x: 24, z: -22 },
@@ -250,11 +285,18 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
           'Awesome! Walking calmly with your hat on protects your eyes and keeps you safe from tripping or running into traffic.'
       },
       {
-        label: 'Fight back with a stick or scream and sprint blindly away.',
+        label: 'Wave a big stick at the magpie to scare it back into the gum tree.',
         isSafe: false,
-        feedbackTitle: 'Stay Calm Around Magpies!',
+        feedbackTitle: 'Don’t Wave Sticks at Magpies!',
         feedbackBody:
-          'Waving sticks agitates magpies even more, and sprinting blindly can send you onto a road. Shield your head and walk calmly away.'
+          'Waving sticks makes nesting magpies think you are a bigger threat so they swoop harder! Shield your head and walk calmly out of the zone.'
+      },
+      {
+        label: 'Take off your hat, look at the ground, and sprint blindly away.',
+        isSafe: false,
+        feedbackTitle: 'Keep Your Hat On & Eyes Up!',
+        feedbackBody:
+          'Your broad-brim school hat protects your head, and sprinting blindly can make you trip or run onto a road. Walk briskly and stay calm!'
       }
     ],
     triggerPos: { x: 52, z: -46 },
@@ -287,11 +329,18 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
           'Well done! Freezing and backing away slowly gives the snake space to slither back into the bushland safely.'
       },
       {
-        label: 'Walk closer for a look or poke it away with a stick.',
+        label: 'Throw a small pebble or poke near it with a stick so it leaves the footpath.',
         isSafe: false,
-        feedbackTitle: 'Never Approach or Poke Snakes!',
+        feedbackTitle: 'Never Poke or Throw Things at Snakes!',
         feedbackBody:
-          'Snakes only defend themselves when cornered or poked. Always freeze, slowly step back, stay on paved footpaths, and tell an adult.'
+          'Snakes only defend themselves when cornered or poked. Always freeze, back away slowly, and let it move off peacefully.'
+      },
+      {
+        label: 'Step through the long bush grass off the path to walk around it.',
+        isSafe: false,
+        feedbackTitle: 'Stay Out of Long Grass!',
+        feedbackBody:
+          'You cannot see where other snakes are hiding in long grass! Stay on the clear paved footpath, give it wide space, and tell an adult.'
       }
     ],
     triggerPos: { x: 52, z: -74 },
@@ -329,6 +378,13 @@ export const RANDOM_QUEST_POOL: ScenarioDef[] = [
         feedbackTitle: 'Watch Out for Bus Blind Spots!',
         feedbackBody:
           'Passing drivers cannot see a child stepping out from behind a big bus! Always wait until the bus drives off and use the Zebra Crossing.'
+      },
+      {
+        label: 'Duck quickly right in front of the bus windscreen so the bus driver sees you.',
+        isSafe: false,
+        feedbackTitle: 'Front of a Bus Is a Blind Spot Too!',
+        feedbackBody:
+          'Cars overtaking beside the bus STILL cannot see you stepping out from the front! Wait until the bus leaves and cross at the supervised Zebra Crossing.'
       }
     ],
     triggerPos: { x: 52, z: -118 },
